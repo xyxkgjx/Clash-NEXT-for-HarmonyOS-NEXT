@@ -1,0 +1,2649 @@
+﻿import {
+  AccessControlMode,
+  APP_VERSION_NAME,
+  AppLocaleStrings,
+  AppPreferences,
+  CLASH_WIKI_URL,
+  CMFA_GITHUB_URL,
+  FONT_SCALE_STEPS,
+  formatBytes,
+  GeoFileStatus,
+  LanguageMode,
+  LanguageOption,
+  LIGHT_PALETTE,
+  MetaFeatureSettings,
+  MIHOMO_CORE_VERSION,
+  MIHOMO_GITHUB_URL,
+  NetworkSettings,
+  OverrideSettings,
+  ThemeMode,
+  ThemePalette,
+  TunStackMode,
+  ZH_STRINGS
+} from '../model/Types';
+import { AppCatalogItem, AppCategory, detectInstalledApps, inferAppVisual } from '../model/AppCatalog';
+import {
+  getBilingualLanguageLabel,
+  getShortLanguageLabel,
+  SUPPORTED_LANGUAGES
+} from '../services/LocaleService';
+import { openExternalUrl, showToast } from '../utils/FileHelper';
+
+const APP_CATEGORY_LIST: AppCategory[] = [
+  'installed',
+  'selected',
+  'custom',
+  'browser',
+  'social',
+  'media',
+  'office',
+  'life',
+  'all'
+];
+
+@Component
+struct SettingSwitchRow {
+  @Prop title: string = '';
+  @Prop desc: string = '';
+  @Prop isOn: boolean = false;
+  @Prop isEnabled: boolean = true;
+  @Prop fontScale: number = 1.0;
+  @Prop palette: ThemePalette = LIGHT_PALETTE;
+  onToggle: (val: boolean) => void = () => {};
+
+  build() {
+    Row({ space: 12 }) {
+      Column({ space: 3 }) {
+        Text(this.title)
+          .fontSize(Math.round(15 * this.fontScale))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.isEnabled ? this.palette.textPrimary : this.palette.textMuted)
+        if (this.desc.length > 0) {
+          Text(this.desc)
+            .fontSize(Math.round(12 * this.fontScale))
+            .fontColor(this.palette.textMuted)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.isOn })
+        .selectedColor(this.palette.accent)
+        .enabled(this.isEnabled)
+        .opacity(this.isEnabled ? 1.0 : 0.45)
+        .onChange((val: boolean) => {
+          this.onToggle(val);
+        })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 56 })
+    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+  }
+}
+
+@Component
+struct SettingValueRow {
+  @Prop title: string = '';
+  @Prop value: string = '';
+  @Prop isEnabled: boolean = true;
+  @Prop fontScale: number = 1.0;
+  @Prop palette: ThemePalette = LIGHT_PALETTE;
+  onTap: () => void = () => {};
+
+  @State private isPressed: boolean = false;
+  private touchStartX: number = 0;
+  private touchStartY: number = 0;
+
+  private handleTouch(event: TouchEvent): void {
+    if (!this.isEnabled) {
+      this.isPressed = false;
+      return;
+    }
+    if (event.type === TouchType.Down) {
+      if (event.touches.length > 0) {
+        this.touchStartX = event.touches[0].windowX;
+        this.touchStartY = event.touches[0].windowY;
+      }
+      this.isPressed = true;
+    } else if (event.type === TouchType.Move) {
+      if (this.isPressed && event.touches.length > 0) {
+        const dx = Math.abs(event.touches[0].windowX - this.touchStartX);
+        const dy = Math.abs(event.touches[0].windowY - this.touchStartY);
+        if (dx > 10 || dy > 10) {
+          this.isPressed = false;
+        }
+      }
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      this.isPressed = false;
+    }
+  }
+
+  build() {
+    Row({ space: 12 }) {
+      Text(this.title)
+        .fontSize(Math.round(15 * this.fontScale))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.isEnabled ? this.palette.textPrimary : this.palette.textMuted)
+        .layoutWeight(1)
+
+      Text(this.value)
+        .fontSize(Math.round(13.5 * this.fontScale))
+        .fontColor(this.isEnabled ? this.palette.accent : this.palette.textMuted)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 180 })
+
+      Text('›')
+        .fontSize(19)
+        .fontColor(this.palette.textMuted)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .backgroundColor(this.isPressed ? this.palette.bgPressed : Color.Transparent)
+    .enabled(this.isEnabled)
+    .onTouch((ev: TouchEvent) => {
+      this.handleTouch(ev);
+    })
+    .onClick(() => {
+      if (this.isEnabled) {
+        this.onTap();
+      }
+    })
+  }
+}
+
+@Component
+export struct SettingsView {
+  @Link subPage: string;
+
+  @Prop isRunning: boolean = false;
+  @Prop coreVersion: string = MIHOMO_CORE_VERSION;
+  @Prop prefs: AppPreferences;
+  @Prop netSettings: NetworkSettings;
+  @Prop overrideSettings: OverrideSettings;
+  @Prop metaSettings: MetaFeatureSettings;
+  @Prop geoStatuses: GeoFileStatus[] = [];
+  @Prop fontScale: number = 1.0;
+  @Prop resolvedLocale: string = 'zh-Hans';
+  @Prop palette: ThemePalette;
+  @Prop strings: AppLocaleStrings = ZH_STRINGS;
+
+  onUpdatePrefs: (next: AppPreferences) => void = () => {};
+  onUpdateNetwork: (next: NetworkSettings) => void = () => {};
+  onUpdateOverride: (next: OverrideSettings) => void = () => {};
+  onResetOverride: () => void = () => {};
+  onUpdateMeta: (next: MetaFeatureSettings) => void = () => {};
+  onResetMeta: () => void = () => {};
+  onImportGeoFile: (fileName: string) => void = () => {};
+
+  @State private showThemeMenu: boolean = false;
+  @State private showStackMenu: boolean = false;
+  @State private showAccessModeMenu: boolean = false;
+  @State private newBundleInput: string = '';
+  @State private appCatalog: AppCatalogItem[] = [];
+  @State private appSearchQuery: string = '';
+  @State private appCategory: AppCategory = 'installed';
+  @State private langSearchQuery: string = '';
+  @State private showResetModal: boolean = false;
+  @State private showResetMetaModal: boolean = false;
+  @State private editDialogField: string = '';
+  @State private editDialogTitle: string = '';
+  @State private editDialogValue: string = '';
+  @State private editDialogNumeric: boolean = false;
+  @State private selectDialogField: string = '';
+  @State private selectDialogTitle: string = '';
+  @State private selectDialogCurrent: string = '';
+  @State private selectDialogOptions: Array<[string, string]> = [];
+  @State private pressedKey: string = '';
+
+  private touchStartX: number = 0;
+  private touchStartY: number = 0;
+
+  private handleTouch(key: string, event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      if (event.touches.length > 0) {
+        this.touchStartX = event.touches[0].windowX;
+        this.touchStartY = event.touches[0].windowY;
+      }
+      this.pressedKey = key;
+    } else if (event.type === TouchType.Move) {
+      if (this.pressedKey === key && event.touches.length > 0) {
+        const dx = Math.abs(event.touches[0].windowX - this.touchStartX);
+        const dy = Math.abs(event.touches[0].windowY - this.touchStartY);
+        if (dx > 10 || dy > 10) {
+          this.pressedKey = '';
+        }
+      }
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      if (this.pressedKey === key) {
+        this.pressedKey = '';
+      }
+    }
+  }
+
+  aboutToAppear(): void {
+    this.appCatalog = detectInstalledApps();
+  }
+
+  private sz(base: number): number {
+    return Math.round(base * this.fontScale);
+  }
+
+  private openSub(page: string): void {
+    if (page === 'access_control') {
+      this.appCatalog = detectInstalledApps();
+    }
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+      this.subPage = page;
+    });
+  }
+
+  private isBundleSelected(bundleName: string): boolean {
+    return this.netSettings.accessControlPackages.indexOf(bundleName) >= 0;
+  }
+
+  private toggleBundleSelection(bundleName: string): void {
+    const next = this.netSettings.clone();
+    const idx = next.accessControlPackages.indexOf(bundleName);
+    if (idx >= 0) {
+      next.accessControlPackages.splice(idx, 1);
+    } else {
+      next.accessControlPackages.push(bundleName);
+    }
+    this.onUpdateNetwork(next);
+  }
+
+  private addCustomBundle(pkgRaw: string): void {
+    const pkg = pkgRaw.trim();
+    if (pkg.length === 0) {
+      return;
+    }
+    const next = this.netSettings.clone();
+    let inCatalog = false;
+    for (let i = 0; i < this.appCatalog.length; i++) {
+      if (this.appCatalog[i].bundleName === pkg) {
+        inCatalog = true;
+        break;
+      }
+    }
+    if (!inCatalog && next.customPackages.indexOf(pkg) < 0) {
+      next.customPackages.push(pkg);
+    }
+    if (next.accessControlPackages.indexOf(pkg) < 0) {
+      next.accessControlPackages.push(pkg);
+    }
+    this.onUpdateNetwork(next);
+    this.newBundleInput = '';
+  }
+
+  private removeCustomBundle(pkg: string): void {
+    const next = this.netSettings.clone();
+    const cIdx = next.customPackages.indexOf(pkg);
+    if (cIdx >= 0) {
+      next.customPackages.splice(cIdx, 1);
+    }
+    const aIdx = next.accessControlPackages.indexOf(pkg);
+    if (aIdx >= 0) {
+      next.accessControlPackages.splice(aIdx, 1);
+    }
+    this.onUpdateNetwork(next);
+  }
+
+  private getAllCustomBundles(): string[] {
+    const catalogBundles: Record<string, boolean> = {};
+    for (let i = 0; i < this.appCatalog.length; i++) {
+      catalogBundles[this.appCatalog[i].bundleName] = true;
+    }
+    const out: string[] = [];
+    for (let i = 0; i < this.netSettings.customPackages.length; i++) {
+      const pkg = this.netSettings.customPackages[i];
+      if (!catalogBundles[pkg] && out.indexOf(pkg) < 0) {
+        out.push(pkg);
+      }
+    }
+    for (let i = 0; i < this.netSettings.accessControlPackages.length; i++) {
+      const pkg = this.netSettings.accessControlPackages[i];
+      if (!catalogBundles[pkg] && out.indexOf(pkg) < 0) {
+        out.push(pkg);
+      }
+    }
+    return out;
+  }
+
+  private getCustomBundles(): string[] {
+    const allCustom = this.getAllCustomBundles();
+    const q = this.appSearchQuery.trim().toLowerCase();
+    const out: string[] = [];
+    for (let i = 0; i < allCustom.length; i++) {
+      const pkg = allCustom[i];
+      if (this.appCategory === 'selected' && !this.isBundleSelected(pkg)) {
+        continue;
+      }
+      if (q.length === 0 || pkg.toLowerCase().indexOf(q) >= 0) {
+        out.push(pkg);
+      }
+    }
+    return out;
+  }
+
+  private getFilteredCatalog(): AppCatalogItem[] {
+    const q = this.appSearchQuery.trim().toLowerCase();
+    const list: AppCatalogItem[] = [];
+    for (let i = 0; i < this.appCatalog.length; i++) {
+      const item = this.appCatalog[i];
+      const selected = this.isBundleSelected(item.bundleName);
+      if (this.appCategory === 'selected') {
+        if (!selected) {
+          continue;
+        }
+      } else if (this.appCategory === 'installed') {
+        if (item.installed !== true && !selected) {
+          continue;
+        }
+      } else if (this.appCategory !== 'all') {
+        if (item.category !== this.appCategory || (item.installed !== true && !selected)) {
+          continue;
+        }
+      }
+      if (q.length > 0) {
+        const matchName = item.name.toLowerCase().indexOf(q) >= 0 || item.enName.toLowerCase().indexOf(q) >= 0;
+        const matchPkg = item.bundleName.toLowerCase().indexOf(q) >= 0;
+        if (!matchName && !matchPkg) {
+          continue;
+        }
+      }
+      list.push(item);
+    }
+    list.sort((a: AppCatalogItem, b: AppCatalogItem): number => {
+      const sa = this.isBundleSelected(a.bundleName) ? 0 : 1;
+      const sb = this.isBundleSelected(b.bundleName) ? 0 : 1;
+      if (sa !== sb) {
+        return sa - sb;
+      }
+      const ia = a.installed === true ? 0 : 1;
+      const ib = b.installed === true ? 0 : 1;
+      if (ia !== ib) {
+        return ia - ib;
+      }
+      return 0;
+    });
+    return list;
+  }
+
+  private goBack(): void {
+    if (this.subPage === 'access_control') {
+      this.openSub('network');
+    } else if (this.subPage === 'language') {
+      this.openSub('app');
+    } else if (this.subPage.length > 0) {
+      this.openSub('');
+    }
+  }
+
+  private getHeaderTitle(): string {
+    if (this.subPage === 'app') { return this.strings.settingsApp; }
+    if (this.subPage === 'language') { return this.strings.language; }
+    if (this.subPage === 'network') { return this.strings.settingsNetwork; }
+    if (this.subPage === 'access_control') { return this.strings.accessControlPackages; }
+    if (this.subPage === 'override') { return this.strings.settingsOverride; }
+    if (this.subPage === 'meta') { return this.strings.settingsMeta; }
+    if (this.subPage === 'geo') { return this.strings.settingsGeo; }
+    if (this.subPage === 'help') { return this.strings.settingsHelp; }
+    return this.strings.settingsTitle;
+  }
+
+  private getCategoryTabLabel(cat: AppCategory): string {
+    if (cat === 'installed') { return this.strings.tabInstalled; }
+    if (cat === 'selected') { return `${this.strings.tabSelected} (${this.netSettings.accessControlPackages.length})`; }
+    if (cat === 'custom') { return `${this.strings.tabCustom} (${this.getAllCustomBundles().length})`; }
+    if (cat === 'browser') { return this.strings.tabBrowsers; }
+    if (cat === 'social') { return this.strings.tabSocial; }
+    if (cat === 'media') { return this.strings.tabMedia; }
+    if (cat === 'office') { return this.strings.tabOffice; }
+    if (cat === 'life') { return this.strings.tabLife; }
+    return this.strings.tabCatalog;
+  }
+
+  private getThemeLabel(): string {
+    if (this.prefs.themeMode === 'light') { return this.strings.themeLight; }
+    if (this.prefs.themeMode === 'dark') { return this.strings.themeDark; }
+    return this.strings.themeSystem;
+  }
+
+  private getLangLabel(): string {
+    return getShortLanguageLabel(this.prefs.languageMode, this.resolvedLocale, this.strings.langSystem);
+  }
+
+  private getFilteredLanguages(): LanguageOption[] {
+    const q = this.langSearchQuery.trim().toLowerCase();
+    if (q.length === 0) {
+      return SUPPORTED_LANGUAGES;
+    }
+    const list: LanguageOption[] = [];
+    for (let i = 0; i < SUPPORTED_LANGUAGES.length; i++) {
+      const opt = SUPPORTED_LANGUAGES[i];
+      const bi = getBilingualLanguageLabel(opt, this.resolvedLocale, this.strings.langSystem).toLowerCase();
+      if (
+        opt.code.toLowerCase().indexOf(q) >= 0 ||
+        opt.nativeName.toLowerCase().indexOf(q) >= 0 ||
+        opt.zhFallbackName.toLowerCase().indexOf(q) >= 0 ||
+        opt.enFallbackName.toLowerCase().indexOf(q) >= 0 ||
+        bi.indexOf(q) >= 0
+      ) {
+        list.push(opt);
+      }
+    }
+    return list;
+  }
+
+  private getStackLabel(): string {
+    if (this.netSettings.stackMode === 'mips') { return 'Mips'; }
+    if (this.netSettings.stackMode === 'gvisor') { return 'gVisor'; }
+    if (this.netSettings.stackMode === 'mixed') { return 'Mixed'; }
+    return 'System';
+  }
+
+  private getAccessModeLabel(): string {
+    if (this.netSettings.accessControlMode === 'acceptSelected') {
+      return this.strings.accessAcceptSelected;
+    }
+    if (this.netSettings.accessControlMode === 'denySelected') {
+      return this.strings.accessDenySelected;
+    }
+    return this.strings.accessAcceptAll;
+  }
+
+  private getTriStateLabel(val: string): string {
+    if (val === 'true') { return this.strings.enabled; }
+    if (val === 'false') { return this.strings.disabled; }
+    return this.strings.dontModify;
+  }
+
+  private cycleTriState(val: string): string {
+    if (val === 'default') { return 'true'; }
+    if (val === 'true') { return 'false'; }
+    return 'default';
+  }
+
+  private formatPortLabel(port: number): string {
+    if (port < 0) { return this.strings.dontModify; }
+    if (port === 0) { return this.strings.disabled; }
+    return `${port}`;
+  }
+
+  private getFontStepIndex(): number {
+    let best = 2;
+    let bestDiff = 99;
+    for (let i = 0; i < FONT_SCALE_STEPS.length; i++) {
+      const diff = Math.abs(this.prefs.fontScale - FONT_SCALE_STEPS[i]);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  private openTriStatePicker(field: string, title: string, current: string): void {
+    this.selectDialogField = field;
+    this.selectDialogTitle = title;
+    this.selectDialogCurrent = current;
+    this.selectDialogOptions = [
+      ['default', this.strings.dontModify],
+      ['true', this.strings.enabled],
+      ['false', this.strings.disabled]
+    ];
+  }
+
+  private openEnumPicker(field: string, title: string, current: string, options: Array<[string, string]>): void {
+    this.selectDialogField = field;
+    this.selectDialogTitle = title;
+    this.selectDialogCurrent = current;
+    this.selectDialogOptions = options;
+  }
+
+  private notifyRestartIfNeeded(): void {
+    if (this.isRunning) {
+      showToast(this.getUIContext(), this.strings.applyRestartTip);
+    }
+  }
+
+  private commitOptionSelection(val: string): void {
+    const f = this.selectDialogField;
+    this.selectDialogField = '';
+
+    if (
+      f === 'ov_allowLan' || f === 'ov_ipv6' || f === 'ov_logLevel' ||
+      f === 'ov_dnsEnable' || f === 'ov_dnsPreferH3' || f === 'ov_dnsIpv6' ||
+      f === 'ov_dnsUseHosts' || f === 'ov_dnsEnhancedMode' || f === 'ov_fakeIpFilterMode' ||
+      f === 'ov_dnsFallbackGeoip'
+    ) {
+      const next = this.overrideSettings.clone();
+      if (f === 'ov_allowLan') { next.allowLan = val; }
+      else if (f === 'ov_ipv6') { next.ipv6 = val; }
+      else if (f === 'ov_logLevel') { next.logLevel = val; }
+      else if (f === 'ov_dnsEnable') { next.dnsEnable = val; }
+      else if (f === 'ov_dnsPreferH3') { next.dnsPreferH3 = val; }
+      else if (f === 'ov_dnsIpv6') { next.dnsIpv6 = val; }
+      else if (f === 'ov_dnsUseHosts') { next.dnsUseHosts = val; }
+      else if (f === 'ov_dnsEnhancedMode') { next.dnsEnhancedMode = val; }
+      else if (f === 'ov_fakeIpFilterMode') { next.fakeIpFilterMode = val; }
+      else if (f === 'ov_dnsFallbackGeoip') { next.dnsFallbackGeoip = val; }
+      this.onUpdateOverride(next);
+      this.notifyRestartIfNeeded();
+      return;
+    }
+
+    if (
+      f === 'meta_unifiedDelay' || f === 'meta_geodataMode' || f === 'meta_tcpConcurrent' ||
+      f === 'meta_findProcessMode' || f === 'meta_snifferEnable' ||
+      f === 'meta_snifferHttpOverrideDest' || f === 'meta_snifferTlsOverrideDest' ||
+      f === 'meta_snifferQuicOverrideDest' || f === 'meta_snifferForceDnsMapping' ||
+      f === 'meta_snifferParsePureIp' || f === 'meta_snifferOverrideDest'
+    ) {
+      const next = this.metaSettings.clone();
+      if (f === 'meta_unifiedDelay') { next.unifiedDelay = val; }
+      else if (f === 'meta_geodataMode') { next.geodataMode = val; }
+      else if (f === 'meta_tcpConcurrent') { next.tcpConcurrent = val; }
+      else if (f === 'meta_findProcessMode') { next.findProcessMode = val; }
+      else if (f === 'meta_snifferEnable') { next.snifferEnable = val; }
+      else if (f === 'meta_snifferHttpOverrideDest') { next.snifferHttpOverrideDest = val; }
+      else if (f === 'meta_snifferTlsOverrideDest') { next.snifferTlsOverrideDest = val; }
+      else if (f === 'meta_snifferQuicOverrideDest') { next.snifferQuicOverrideDest = val; }
+      else if (f === 'meta_snifferForceDnsMapping') { next.snifferForceDnsMapping = val; }
+      else if (f === 'meta_snifferParsePureIp') { next.snifferParsePureIp = val; }
+      else if (f === 'meta_snifferOverrideDest') { next.snifferOverrideDest = val; }
+      this.onUpdateMeta(next);
+      this.notifyRestartIfNeeded();
+    }
+  }
+
+  private openFieldEditor(field: string, title: string, value: string, numeric: boolean): void {
+    this.editDialogField = field;
+    this.editDialogTitle = title;
+    this.editDialogValue = value;
+    this.editDialogNumeric = numeric;
+  }
+
+  private commitFieldEditor(): void {
+    const f = this.editDialogField;
+    const raw = this.editDialogValue.trim();
+    this.editDialogField = '';
+
+    if (
+      f === 'httpPort' || f === 'socksPort' || f === 'mixedPort' ||
+      f === 'redirectPort' || f === 'tproxyPort' || f === 'controllerPort'
+    ) {
+      const next = this.overrideSettings.clone();
+      let val = -1;
+      if (raw.length > 0) {
+        const parsed = parseInt(raw, 10);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 65535) {
+          val = parsed;
+        }
+      }
+      if (f === 'httpPort') { next.httpPort = val; }
+      else if (f === 'socksPort') { next.socksPort = val; }
+      else if (f === 'mixedPort') { next.mixedPort = val; }
+      else if (f === 'redirectPort') { next.redirectPort = val; }
+      else if (f === 'tproxyPort') { next.tproxyPort = val; }
+      else if (f === 'controllerPort' && val > 1024) { next.controllerPort = val; }
+      this.onUpdateOverride(next);
+      this.notifyRestartIfNeeded();
+      return;
+    }
+
+    if (
+      f === 'authentication' || f === 'bindAddress' || f === 'hosts' ||
+      f === 'dnsListen' || f === 'dnsNameserver' || f === 'dnsFallback' ||
+      f === 'dnsDefaultNameserver' || f === 'fakeIpFilter' ||
+      f === 'dnsFallbackGeoipCode' || f === 'dnsFallbackDomain' || f === 'dnsFallbackIpcidr'
+    ) {
+      const next = this.overrideSettings.clone();
+      if (f === 'authentication') { next.authentication = raw; }
+      else if (f === 'bindAddress') { next.bindAddress = raw; }
+      else if (f === 'hosts') { next.hosts = raw; }
+      else if (f === 'dnsListen') { next.dnsListen = raw; }
+      else if (f === 'dnsNameserver') { next.dnsNameserver = raw; }
+      else if (f === 'dnsFallback') { next.dnsFallback = raw; }
+      else if (f === 'dnsDefaultNameserver') { next.dnsDefaultNameserver = raw; }
+      else if (f === 'fakeIpFilter') { next.fakeIpFilter = raw; }
+      else if (f === 'dnsFallbackGeoipCode') { next.dnsFallbackGeoipCode = raw; }
+      else if (f === 'dnsFallbackDomain') { next.dnsFallbackDomain = raw; }
+      else if (f === 'dnsFallbackIpcidr') { next.dnsFallbackIpcidr = raw; }
+      this.onUpdateOverride(next);
+      this.notifyRestartIfNeeded();
+      return;
+    }
+
+    if (
+      f === 'snifferHttpPorts' || f === 'snifferTlsPorts' || f === 'snifferQuicPorts' ||
+      f === 'snifferForceDomain' || f === 'snifferSkipDomain' ||
+      f === 'snifferSkipSrcAddress' || f === 'snifferSkipDstAddress'
+    ) {
+      const next = this.metaSettings.clone();
+      if (f === 'snifferHttpPorts') { next.snifferHttpPorts = raw; }
+      else if (f === 'snifferTlsPorts') { next.snifferTlsPorts = raw; }
+      else if (f === 'snifferQuicPorts') { next.snifferQuicPorts = raw; }
+      else if (f === 'snifferForceDomain') { next.snifferForceDomain = raw; }
+      else if (f === 'snifferSkipDomain') { next.snifferSkipDomain = raw; }
+      else if (f === 'snifferSkipSrcAddress') { next.snifferSkipSrcAddress = raw; }
+      else if (f === 'snifferSkipDstAddress') { next.snifferSkipDstAddress = raw; }
+      this.onUpdateMeta(next);
+      this.notifyRestartIfNeeded();
+    }
+  }
+
+  @Builder
+  buildNavRow(key: string, icon: string, title: string, summary: string, action: () => void) {
+    Row({ space: 12 }) {
+      Text(icon)
+        .fontSize(this.sz(17))
+        .width(28)
+        .textAlign(TextAlign.Center)
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(this.sz(15))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.palette.textPrimary)
+        if (summary.length > 0) {
+          Text(summary)
+            .fontSize(this.sz(12))
+            .fontColor(this.palette.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Text('›')
+        .fontSize(20)
+        .fontColor(this.palette.textMuted)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 56 })
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .backgroundColor(this.pressedKey === key ? this.palette.bgPressed : Color.Transparent)
+    .onTouch((ev: TouchEvent) => {
+      this.handleTouch(key, ev);
+    })
+    .onClick(() => {
+      action();
+    })
+  }
+
+  @Builder
+  buildThemeMenu() {
+    Column({ space: 2 }) {
+      ForEach(['system', 'light', 'dark'], (m: string) => {
+        Row() {
+          Text(m === 'system' ? this.strings.themeSystem : (m === 'light' ? this.strings.themeLight : this.strings.themeDark))
+            .fontSize(this.sz(14))
+            .fontColor(this.palette.textPrimary)
+            .layoutWeight(1)
+          if (this.prefs.themeMode === m) {
+            Text('✓').fontSize(this.sz(14)).fontWeight(FontWeight.Bold).fontColor(this.palette.accent)
+          }
+        }
+        .width('100%')
+        .height(40)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(
+          this.pressedKey === `menu_theme_${m}`
+            ? this.palette.bgPressed
+            : (this.prefs.themeMode === m ? this.palette.bgChipActive : Color.Transparent)
+        )
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch(`menu_theme_${m}`, ev);
+        })
+        .onClick(() => {
+          this.showThemeMenu = false;
+          const next = this.prefs.clone();
+          next.themeMode = m as ThemeMode;
+          this.onUpdatePrefs(next);
+        })
+      }, (m: string) => m)
+    }
+    .width(180)
+    .padding(6)
+    .backgroundColor(this.palette.bgCard)
+    .borderRadius(14)
+  }
+
+  @Builder
+  buildStackMenu() {
+    Column({ space: 2 }) {
+      ForEach(['mips', 'gvisor', 'mixed', 'system'], (s: string) => {
+        Row() {
+          Text(s === 'mips' ? 'Mips' : (s === 'gvisor' ? 'gVisor' : (s === 'mixed' ? 'Mixed' : 'System')))
+            .fontSize(this.sz(14))
+            .fontColor(this.palette.textPrimary)
+            .layoutWeight(1)
+          if (this.netSettings.stackMode === s) {
+            Text('✓').fontSize(this.sz(14)).fontWeight(FontWeight.Bold).fontColor(this.palette.accent)
+          }
+        }
+        .width('100%')
+        .height(40)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(
+          this.pressedKey === `menu_stack_${s}`
+            ? this.palette.bgPressed
+            : (this.netSettings.stackMode === s ? this.palette.bgChipActive : Color.Transparent)
+        )
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch(`menu_stack_${s}`, ev);
+        })
+        .onClick(() => {
+          this.showStackMenu = false;
+          const next = this.netSettings.clone();
+          next.stackMode = s as TunStackMode;
+          this.onUpdateNetwork(next);
+        })
+      }, (s: string) => s)
+    }
+    .width(160)
+    .padding(6)
+    .backgroundColor(this.palette.bgCard)
+    .borderRadius(14)
+  }
+
+  @Builder
+  buildAccessModeMenu() {
+    Column({ space: 2 }) {
+      ForEach(['acceptAll', 'acceptSelected', 'denySelected'], (m: string) => {
+        Row() {
+          Text(m === 'acceptAll' ? this.strings.accessAcceptAll : (m === 'acceptSelected' ? this.strings.accessAcceptSelected : this.strings.accessDenySelected))
+            .fontSize(this.sz(14))
+            .fontColor(this.palette.textPrimary)
+            .layoutWeight(1)
+          if (this.netSettings.accessControlMode === m) {
+            Text('✓').fontSize(this.sz(14)).fontWeight(FontWeight.Bold).fontColor(this.palette.accent)
+          }
+        }
+        .width('100%')
+        .height(40)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(
+          this.pressedKey === `menu_access_${m}`
+            ? this.palette.bgPressed
+            : (this.netSettings.accessControlMode === m ? this.palette.bgChipActive : Color.Transparent)
+        )
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch(`menu_access_${m}`, ev);
+        })
+        .onClick(() => {
+          this.showAccessModeMenu = false;
+          const next = this.netSettings.clone();
+          next.accessControlMode = m as AccessControlMode;
+          this.onUpdateNetwork(next);
+        })
+      }, (m: string) => m)
+    }
+    .width(210)
+    .padding(6)
+    .backgroundColor(this.palette.bgCard)
+    .borderRadius(14)
+  }
+
+  @Builder
+  buildMainSettings() {
+    Column({ space: 14 }) {
+      Column() {
+        this.buildNavRow('nav_app', '🎨', this.strings.settingsApp, `${this.getThemeLabel()} · ${this.getLangLabel()}`, () => {
+          this.openSub('app');
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+        this.buildNavRow('nav_network', '🛡', this.strings.settingsNetwork, `${this.getStackLabel()} · ${this.getAccessModeLabel()}`, () => {
+          this.openSub('network');
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+        this.buildNavRow('nav_override', '⚙', this.strings.settingsOverride, `Mixed ${this.formatPortLabel(this.overrideSettings.mixedPort)}`, () => {
+          this.openSub('override');
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+        this.buildNavRow('nav_meta', '⚡', this.strings.settingsMeta, 'Sniffer / TCP Concurrent / Unified Delay', () => {
+          this.openSub('meta');
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+
+      Column() {
+        this.buildNavRow('nav_geo', '🗺', this.strings.settingsGeo, 'GeoIP / GeoSite / ASN', () => {
+          this.openSub('geo');
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+        this.buildNavRow('nav_help', 'ℹ', this.strings.settingsHelp, `${this.coreVersion} · v${APP_VERSION_NAME}`, () => {
+          this.openSub('help');
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+    }
+  }
+
+  @Builder
+  buildAppSubPage() {
+    Column({ space: 14 }) {
+      Column() {
+        Row({ space: 12 }) {
+          Text(this.strings.appearance).fontSize(this.sz(15)).fontWeight(FontWeight.Medium).fontColor(this.palette.textPrimary).layoutWeight(1)
+          Text(this.getThemeLabel()).fontSize(this.sz(13.5)).fontColor(this.palette.accent)
+          Text('▾').fontSize(14).fontColor(this.palette.textMuted)
+        }
+        .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
+        .backgroundColor(this.pressedKey === 'row_theme' ? this.palette.bgPressed : Color.Transparent)
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch('row_theme', ev);
+        })
+        .onClick(() => { this.showThemeMenu = true; })
+        .bindMenu(this.showThemeMenu, this.buildThemeMenu(), {
+          placement: Placement.BottomRight,
+          backgroundColor: this.palette.bgCard,
+          backgroundBlurStyle: BlurStyle.NONE,
+          borderRadius: 14,
+          onDisappear: () => { this.showThemeMenu = false; }
+        })
+
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        SettingValueRow({
+          title: this.strings.language,
+          value: this.getLangLabel(),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.langSearchQuery = '';
+            this.openSub('language');
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+
+      Column({ space: 10 }) {
+        Row() {
+          Text(this.strings.fontSize).fontSize(this.sz(15)).fontWeight(FontWeight.Medium).fontColor(this.palette.textPrimary)
+          Blank()
+          Text(`${Math.round(this.prefs.fontScale * 100)}%`)
+            .fontSize(this.sz(13.5))
+            .fontWeight(600)
+            .fontColor(this.palette.accent)
+        }
+        .width('100%')
+
+        Slider({
+          value: this.getFontStepIndex(),
+          min: 0,
+          max: FONT_SCALE_STEPS.length - 1,
+          step: 1,
+          style: SliderStyle.OutSet
+        })
+          .selectedColor(this.palette.accent)
+          .trackColor(this.palette.bgInput)
+          .showSteps(true)
+          .onChange((val: number) => {
+            const idx = Math.max(0, Math.min(FONT_SCALE_STEPS.length - 1, Math.round(val)));
+            const next = this.prefs.clone();
+            next.fontScale = FONT_SCALE_STEPS[idx];
+            this.onUpdatePrefs(next);
+          })
+      }
+      .width('100%')
+      .padding(16)
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .border({ width: 1, color: this.palette.border })
+
+      Column() {
+        SettingSwitchRow({
+          title: this.strings.autoRestart,
+          desc: this.strings.autoRestartDesc,
+          isOn: this.prefs.autoRestart,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.prefs.clone();
+            next.autoRestart = v;
+            this.onUpdatePrefs(next);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingSwitchRow({
+          title: this.strings.showTrafficNotice,
+          desc: this.strings.showTrafficNoticeDesc,
+          isOn: this.prefs.showTrafficInNotice,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.prefs.clone();
+            next.showTrafficInNotice = v;
+            this.onUpdatePrefs(next);
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .border({ width: 1, color: this.palette.border })
+    }
+  }
+
+  @Builder
+  buildLanguageSubPage() {
+    Column({ space: 12 }) {
+      Row({ space: 8 }) {
+        Text('🔍')
+          .fontSize(this.sz(14))
+        TextInput({
+          placeholder: this.strings.searchLanguagePlaceholder,
+          text: this.langSearchQuery
+        })
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(this.sz(14))
+          .fontColor(this.palette.textPrimary)
+          .backgroundColor('transparent')
+          .onChange((val: string) => {
+            this.langSearchQuery = val;
+          })
+        if (this.langSearchQuery.length > 0) {
+          Text('✕')
+            .fontSize(this.sz(13))
+            .fontColor(this.palette.textMuted)
+            .padding(6)
+            .borderRadius(8)
+            .backgroundColor(this.pressedKey === 'lang_clear' ? this.palette.bgPressed : Color.Transparent)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('lang_clear', ev);
+            })
+            .onClick(() => {
+              this.langSearchQuery = '';
+            })
+        }
+      }
+      .width('100%')
+      .height(42)
+      .padding({ left: 12, right: 10 })
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(12)
+      .border({ width: 1, color: this.palette.border })
+
+      Column() {
+        ForEach(this.getFilteredLanguages(), (opt: LanguageOption, idx: number) => {
+          if (idx > 0) {
+            Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+          }
+          Row({ space: 12 }) {
+            Column({ space: 2 }) {
+              Text(getBilingualLanguageLabel(opt, this.resolvedLocale, this.strings.langSystem))
+                .fontSize(this.sz(14.5))
+                .fontWeight(this.prefs.languageMode === opt.code ? 600 : FontWeight.Normal)
+                .fontColor(this.prefs.languageMode === opt.code ? this.palette.accent : this.palette.textPrimary)
+              if (opt.code !== 'system') {
+                Text(opt.code)
+                  .fontSize(this.sz(11))
+                  .fontColor(this.palette.textMuted)
+              }
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            if (this.prefs.languageMode === opt.code) {
+              Text('✓')
+                .fontSize(this.sz(15))
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette.accent)
+            }
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 50 })
+          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+          .backgroundColor(
+            this.pressedKey === `lang_${opt.code}`
+              ? this.palette.bgPressed
+              : (this.prefs.languageMode === opt.code ? this.palette.bgChipActive : Color.Transparent)
+          )
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch(`lang_${opt.code}`, ev);
+          })
+          .onClick(() => {
+            const next = this.prefs.clone();
+            next.languageMode = opt.code as LanguageMode;
+            this.onUpdatePrefs(next);
+          })
+        }, (opt: LanguageOption) => `${opt.code}_${this.prefs.languageMode === opt.code}_${this.resolvedLocale}`)
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(16)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+    }
+  }
+
+  @Builder
+  buildNetworkSubPage() {
+    Column({ space: 14 }) {
+      if (this.isRunning) {
+        Row({ space: 10 }) {
+          Text('⚠').fontSize(this.sz(16)).fontColor(this.palette.warning)
+          Text(this.strings.optionsUnavailableRunning)
+            .fontSize(this.sz(13))
+            .fontColor(this.palette.warning)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(14)
+        .backgroundColor(this.palette.bgWarningSoft)
+      }
+
+      Column() {
+        SettingSwitchRow({
+          title: this.strings.routeSystemTraffic,
+          desc: this.strings.routeSystemTrafficDesc,
+          isOn: this.netSettings.routeSystemTraffic,
+          isEnabled: !this.isRunning,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.netSettings.clone();
+            next.routeSystemTraffic = v;
+            this.onUpdateNetwork(next);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingSwitchRow({
+          title: this.strings.bypassPrivateNet,
+          desc: this.strings.bypassPrivateNetDesc,
+          isOn: this.netSettings.bypassPrivateNetwork,
+          isEnabled: !this.isRunning,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.netSettings.clone();
+            next.bypassPrivateNetwork = v;
+            this.onUpdateNetwork(next);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingSwitchRow({
+          title: this.strings.dnsHijack,
+          desc: this.strings.dnsHijackDesc,
+          isOn: this.netSettings.dnsHijacking,
+          isEnabled: !this.isRunning,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.netSettings.clone();
+            next.dnsHijacking = v;
+            this.onUpdateNetwork(next);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingSwitchRow({
+          title: this.strings.allowBypass,
+          desc: this.strings.allowBypassDesc,
+          isOn: this.netSettings.allowBypass,
+          isEnabled: !this.isRunning,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.netSettings.clone();
+            next.allowBypass = v;
+            this.onUpdateNetwork(next);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingSwitchRow({
+          title: this.strings.allowIpv6,
+          desc: this.strings.allowIpv6Desc,
+          isOn: this.netSettings.allowIpv6,
+          isEnabled: !this.isRunning,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.netSettings.clone();
+            next.allowIpv6 = v;
+            this.onUpdateNetwork(next);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingSwitchRow({
+          title: this.strings.systemProxy,
+          desc: this.strings.systemProxyDesc,
+          isOn: this.netSettings.systemProxy,
+          isEnabled: !this.isRunning,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.netSettings.clone();
+            next.systemProxy = v;
+            this.onUpdateNetwork(next);
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .border({ width: 1, color: this.palette.border })
+
+      Column() {
+        Row({ space: 12 }) {
+          Text(this.strings.stackMode)
+            .fontSize(this.sz(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(!this.isRunning ? this.palette.textPrimary : this.palette.textMuted)
+            .layoutWeight(1)
+          Text(this.getStackLabel()).fontSize(this.sz(13.5)).fontColor(!this.isRunning ? this.palette.accent : this.palette.textMuted)
+          Text('▾').fontSize(14).fontColor(this.palette.textMuted)
+        }
+        .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
+        .backgroundColor(this.pressedKey === 'row_stack' ? this.palette.bgPressed : Color.Transparent)
+        .enabled(!this.isRunning)
+        .onTouch((ev: TouchEvent) => {
+          if (!this.isRunning) {
+            this.handleTouch('row_stack', ev);
+          }
+        })
+        .onClick(() => { this.showStackMenu = true; })
+        .bindMenu(this.showStackMenu, this.buildStackMenu(), {
+          placement: Placement.BottomRight,
+          backgroundColor: this.palette.bgCard,
+          backgroundBlurStyle: BlurStyle.NONE,
+          borderRadius: 14,
+          onDisappear: () => { this.showStackMenu = false; }
+        })
+
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        Row({ space: 12 }) {
+          Text(this.strings.accessControlMode)
+            .fontSize(this.sz(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(!this.isRunning ? this.palette.textPrimary : this.palette.textMuted)
+            .layoutWeight(1)
+          Text(this.getAccessModeLabel()).fontSize(this.sz(13.5)).fontColor(!this.isRunning ? this.palette.accent : this.palette.textMuted)
+          Text('▾').fontSize(14).fontColor(this.palette.textMuted)
+        }
+        .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
+        .backgroundColor(this.pressedKey === 'row_access_mode' ? this.palette.bgPressed : Color.Transparent)
+        .enabled(!this.isRunning)
+        .onTouch((ev: TouchEvent) => {
+          if (!this.isRunning) {
+            this.handleTouch('row_access_mode', ev);
+          }
+        })
+        .onClick(() => { this.showAccessModeMenu = true; })
+        .bindMenu(this.showAccessModeMenu, this.buildAccessModeMenu(), {
+          placement: Placement.BottomRight,
+          backgroundColor: this.palette.bgCard,
+          backgroundBlurStyle: BlurStyle.NONE,
+          borderRadius: 14,
+          onDisappear: () => { this.showAccessModeMenu = false; }
+        })
+
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        SettingValueRow({
+          title: this.strings.accessControlPackages,
+          value: `${this.netSettings.accessControlPackages.length}`,
+          isEnabled: !this.isRunning,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openSub('access_control');
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+    }
+  }
+
+  @Builder
+  buildAccessControlSubPage() {
+    Column({ space: 12 }) {
+      Text(this.strings.accessControlPackagesDesc)
+        .fontSize(this.sz(13))
+        .fontColor(this.palette.textMuted)
+        .alignSelf(ItemAlign.Start)
+
+      Row({ space: 8 }) {
+        Text('🔍')
+          .fontSize(this.sz(14))
+        TextInput({
+          placeholder: this.strings.searchAppPlaceholder,
+          text: this.appSearchQuery
+        })
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(this.sz(14))
+          .fontColor(this.palette.textPrimary)
+          .backgroundColor('transparent')
+          .onChange((val: string) => {
+            this.appSearchQuery = val;
+          })
+        if (this.appSearchQuery.length > 0) {
+          Text('✕')
+            .fontSize(this.sz(13))
+            .fontColor(this.palette.textMuted)
+            .padding(6)
+            .borderRadius(8)
+            .backgroundColor(this.pressedKey === 'app_clear' ? this.palette.bgPressed : Color.Transparent)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('app_clear', ev);
+            })
+            .onClick(() => {
+              this.appSearchQuery = '';
+            })
+        }
+      }
+      .width('100%')
+      .height(42)
+      .padding({ left: 12, right: 10 })
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(12)
+      .border({ width: 1, color: this.palette.border })
+
+      Row({ space: 8 }) {
+        TextInput({ placeholder: this.strings.addBundlePlaceholder, text: this.newBundleInput })
+          .layoutWeight(1)
+          .height(42)
+          .fontSize(this.sz(14))
+          .fontColor(this.palette.textPrimary)
+          .backgroundColor(this.palette.bgCard)
+          .borderRadius(12)
+          .border({ width: 1, color: this.palette.border })
+          .padding({ left: 12, right: 12 })
+          .onChange((val: string) => {
+            this.newBundleInput = val;
+          })
+
+        Button(this.strings.addText)
+          .height(42)
+          .fontSize(this.sz(13.5))
+          .fontColor('#FFFFFF')
+          .backgroundColor(this.pressedKey === 'app_add' ? this.palette.bgAccentPressed : this.palette.accent)
+          .borderRadius(12)
+          .stateEffect(false)
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch('app_add', ev);
+          })
+          .onClick(() => {
+            this.addCustomBundle(this.newBundleInput);
+          })
+      }
+      .width('100%')
+
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(APP_CATEGORY_LIST, (cat: AppCategory) => {
+            Text(this.getCategoryTabLabel(cat))
+              .fontSize(this.sz(12.5))
+              .fontWeight(this.appCategory === cat ? 600 : FontWeight.Normal)
+              .fontColor(this.appCategory === cat ? '#FFFFFF' : this.palette.textSecondary)
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .borderRadius(14)
+              .backgroundColor(
+                this.pressedKey === `cat_${cat}`
+                  ? (this.appCategory === cat ? this.palette.bgAccentPressed : this.palette.bgPressed)
+                  : (this.appCategory === cat ? this.palette.accent : this.palette.bgCard)
+              )
+              .border({ width: 1, color: this.appCategory === cat ? this.palette.accent : this.palette.border })
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch(`cat_${cat}`, ev);
+              })
+              .onClick(() => {
+                this.appCategory = cat;
+              })
+          }, (cat: AppCategory) => `${cat}_${this.netSettings.accessControlPackages.length}_${this.netSettings.customPackages.length}_${this.resolvedLocale}`)
+        }
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+
+      if (this.getCustomBundles().length > 0 && (this.appCategory === 'custom' || this.appCategory === 'all' || this.appCategory === 'selected' || this.appCategory === 'installed')) {
+        Column() {
+          ForEach(this.getCustomBundles(), (pkg: string, idx: number) => {
+            if (idx > 0) {
+              Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 14, right: 14 })
+            }
+            Row({ space: 10 }) {
+              Row() {
+                Image(inferAppVisual(pkg).icon)
+                  .width(20)
+                  .height(20)
+                  .fillColor('#FFFFFF')
+              }
+              .width(36)
+              .height(36)
+              .justifyContent(FlexAlign.Center)
+              .backgroundColor(inferAppVisual(pkg).color)
+              .borderRadius(10)
+
+              Column({ space: 2 }) {
+                Text(this.strings.customAppLabel)
+                  .fontSize(this.sz(14))
+                  .fontWeight(600)
+                  .fontColor(this.palette.textPrimary)
+                Text(pkg)
+                  .fontSize(this.sz(11.5))
+                  .fontColor(this.palette.textMuted)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Text('✕')
+                .width(28)
+                .height(28)
+                .textAlign(TextAlign.Center)
+                .fontSize(this.sz(12))
+                .fontColor(this.palette.textMuted)
+                .borderRadius(8)
+                .backgroundColor(this.pressedKey === `custom_del_${pkg}` ? this.palette.bgPressed : Color.Transparent)
+                .onTouch((ev: TouchEvent) => {
+                  ev.stopPropagation();
+                  this.handleTouch(`custom_del_${pkg}`, ev);
+                })
+                .onClick(() => {
+                  this.removeCustomBundle(pkg);
+                })
+
+              Text(this.isBundleSelected(pkg) ? '✓' : '')
+                .width(26)
+                .height(26)
+                .textAlign(TextAlign.Center)
+                .fontSize(this.sz(13.5))
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.isBundleSelected(pkg) ? '#FFFFFF' : 'transparent')
+                .backgroundColor(this.isBundleSelected(pkg) ? this.palette.accent : this.palette.bgElevated)
+                .border({
+                  width: 1,
+                  color: this.isBundleSelected(pkg) ? this.palette.accent : this.palette.border
+                })
+                .borderRadius(8)
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .backgroundColor(this.pressedKey === `custom_row_${pkg}` ? this.palette.bgPressed : Color.Transparent)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch(`custom_row_${pkg}`, ev);
+            })
+            .onClick(() => {
+              this.toggleBundleSelection(pkg);
+            })
+          }, (pkg: string) => `${pkg}_${this.isBundleSelected(pkg)}`)
+        }
+        .width('100%')
+        .backgroundColor(this.palette.bgCard)
+        .borderRadius(16)
+        .clip(true)
+        .border({ width: 1, color: this.palette.border })
+      } else if (this.appCategory === 'custom') {
+        Column() {
+          Text(this.strings.emptyCustomAppsHint)
+            .fontSize(this.sz(13))
+            .fontColor(this.palette.textMuted)
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 28, bottom: 28 })
+        .backgroundColor(this.palette.bgCard)
+        .borderRadius(16)
+        .border({ width: 1, color: this.palette.border })
+      }
+
+      if (this.appCategory !== 'custom') {
+        Column() {
+          ForEach(this.getFilteredCatalog(), (item: AppCatalogItem, idx: number) => {
+            if (idx > 0) {
+              Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
+            }
+            Row({ space: 12 }) {
+              if (item.brandIcon !== undefined) {
+                Image(item.brandIcon)
+                  .width(36)
+                  .height(36)
+                  .borderRadius(9)
+                  .clip(true)
+                  .objectFit(ImageFit.Cover)
+                  .border({ width: 0.5, color: this.palette.border })
+              } else {
+                Row() {
+                  Image(inferAppVisual(item.bundleName, item.category).icon)
+                    .width(20)
+                    .height(20)
+                    .fillColor('#FFFFFF')
+                }
+                .width(36)
+                .height(36)
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor(inferAppVisual(item.bundleName, item.category).color)
+                .borderRadius(10)
+              }
+
+              Column({ space: 3 }) {
+                Row({ space: 6 }) {
+                  Text(this.resolvedLocale.indexOf('zh') === 0 ? item.name : item.enName)
+                    .fontSize(this.sz(14.5))
+                    .fontWeight(600)
+                    .fontColor(this.palette.textPrimary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (item.isAndroidContainer === true && item.probed !== true) {
+                    Text(this.strings.containerTag)
+                      .fontSize(this.sz(10.5))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.palette.accent)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                      .borderRadius(6)
+                      .backgroundColor(this.palette.bgChipActive)
+                  } else if (item.installed === true) {
+                    Text(this.strings.installedTag)
+                      .fontSize(this.sz(10.5))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.palette.success)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                      .borderRadius(6)
+                      .backgroundColor(this.palette.bgSuccessSoft)
+                  }
+                }
+                Text(item.bundleName)
+                  .fontSize(this.sz(11.5))
+                  .fontColor(this.palette.textMuted)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Text(this.isBundleSelected(item.bundleName) ? '✓' : '')
+                .width(26)
+                .height(26)
+                .textAlign(TextAlign.Center)
+                .fontSize(this.sz(13.5))
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.isBundleSelected(item.bundleName) ? '#FFFFFF' : 'transparent')
+                .backgroundColor(this.isBundleSelected(item.bundleName) ? this.palette.accent : this.palette.bgElevated)
+                .border({
+                  width: 1,
+                  color: this.isBundleSelected(item.bundleName) ? this.palette.accent : this.palette.border
+                })
+                .borderRadius(8)
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .backgroundColor(this.pressedKey === `app_row_${item.bundleName}` ? this.palette.bgPressed : Color.Transparent)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch(`app_row_${item.bundleName}`, ev);
+            })
+            .onClick(() => {
+              this.toggleBundleSelection(item.bundleName);
+            })
+          }, (item: AppCatalogItem) => `${item.bundleName}_${this.isBundleSelected(item.bundleName)}_${item.installed === true}`)
+        }
+        .width('100%')
+        .backgroundColor(this.palette.bgCard)
+        .borderRadius(16)
+        .clip(true)
+        .border({ width: 1, color: this.palette.border })
+      }
+
+      Text(this.strings.accessControlNote)
+        .fontSize(this.sz(11.5))
+        .fontColor(this.palette.textMuted)
+        .padding({ top: 4 })
+    }
+  }
+
+  @Builder
+  buildOverrideSubPage() {
+    Column({ space: 14 }) {
+      Text(this.strings.overrideGeneralSection)
+        .fontSize(this.sz(12.5))
+        .fontColor(this.palette.textMuted)
+        .alignSelf(ItemAlign.Start)
+        .padding({ left: 8 })
+
+      Column() {
+        SettingValueRow({
+          title: this.strings.mixedPort,
+          value: this.formatPortLabel(this.overrideSettings.mixedPort),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('mixedPort', this.strings.mixedPort, this.overrideSettings.mixedPort >= 0 ? `${this.overrideSettings.mixedPort}` : '', true);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.httpPort,
+          value: this.formatPortLabel(this.overrideSettings.httpPort),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('httpPort', this.strings.httpPort, this.overrideSettings.httpPort >= 0 ? `${this.overrideSettings.httpPort}` : '', true);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.socksPort,
+          value: this.formatPortLabel(this.overrideSettings.socksPort),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('socksPort', this.strings.socksPort, this.overrideSettings.socksPort >= 0 ? `${this.overrideSettings.socksPort}` : '', true);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.redirectPort,
+          value: this.formatPortLabel(this.overrideSettings.redirectPort),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('redirectPort', this.strings.redirectPort, this.overrideSettings.redirectPort >= 0 ? `${this.overrideSettings.redirectPort}` : '', true);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.tproxyPort,
+          value: this.formatPortLabel(this.overrideSettings.tproxyPort),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('tproxyPort', this.strings.tproxyPort, this.overrideSettings.tproxyPort >= 0 ? `${this.overrideSettings.tproxyPort}` : '', true);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.controllerPort,
+          value: `${this.overrideSettings.controllerPort}`,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('controllerPort', this.strings.controllerPort, `${this.overrideSettings.controllerPort}`, true);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.authenticationLabel,
+          value: this.overrideSettings.authentication.length > 0 ? this.overrideSettings.authentication : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('authentication', this.strings.authenticationLabel, this.overrideSettings.authentication, false);
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+
+      Column() {
+        SettingValueRow({
+          title: this.strings.allowLan,
+          value: this.getTriStateLabel(this.overrideSettings.allowLan),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('ov_allowLan', this.strings.allowLan, this.overrideSettings.allowLan);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.ipv6Label,
+          value: this.getTriStateLabel(this.overrideSettings.ipv6),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('ov_ipv6', this.strings.ipv6Label, this.overrideSettings.ipv6);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.bindAddress,
+          value: this.overrideSettings.bindAddress.length > 0 ? this.overrideSettings.bindAddress : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('bindAddress', this.strings.bindAddress, this.overrideSettings.bindAddress, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.logLevel,
+          value: this.overrideSettings.logLevel === 'default' ? this.strings.dontModify : this.overrideSettings.logLevel.toUpperCase(),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openEnumPicker('ov_logLevel', this.strings.logLevel, this.overrideSettings.logLevel, [
+              ['default', this.strings.dontModify],
+              ['info', 'INFO'],
+              ['warning', 'WARNING'],
+              ['error', 'ERROR'],
+              ['debug', 'DEBUG'],
+              ['silent', 'SILENT']
+            ]);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.hostsLabel,
+          value: this.overrideSettings.hosts.length > 0 ? this.overrideSettings.hosts : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('hosts', this.strings.hostsLabel, this.overrideSettings.hosts, false);
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+
+      Text(this.strings.dnsOverrideSection)
+        .fontSize(this.sz(12.5))
+        .fontColor(this.palette.textMuted)
+        .alignSelf(ItemAlign.Start)
+        .padding({ left: 8 })
+
+      Column() {
+        SettingValueRow({
+          title: this.strings.dnsEnable,
+          value: this.getTriStateLabel(this.overrideSettings.dnsEnable),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('ov_dnsEnable', this.strings.dnsEnable, this.overrideSettings.dnsEnable);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsPreferH3,
+          value: this.getTriStateLabel(this.overrideSettings.dnsPreferH3),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('ov_dnsPreferH3', this.strings.dnsPreferH3, this.overrideSettings.dnsPreferH3);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsListen,
+          value: this.overrideSettings.dnsListen.length > 0 ? this.overrideSettings.dnsListen : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('dnsListen', this.strings.dnsListen, this.overrideSettings.dnsListen, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingSwitchRow({
+          title: this.strings.appendSystemDns,
+          desc: '',
+          isOn: this.overrideSettings.appendSystemDns,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (v: boolean) => {
+            const next = this.overrideSettings.clone();
+            next.appendSystemDns = v;
+            this.onUpdateOverride(next);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsIpv6Label,
+          value: this.getTriStateLabel(this.overrideSettings.dnsIpv6),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('ov_dnsIpv6', this.strings.dnsIpv6Label, this.overrideSettings.dnsIpv6);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsUseHosts,
+          value: this.getTriStateLabel(this.overrideSettings.dnsUseHosts),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('ov_dnsUseHosts', this.strings.dnsUseHosts, this.overrideSettings.dnsUseHosts);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsEnhancedMode,
+          value: this.overrideSettings.dnsEnhancedMode === 'default' ? this.strings.dontModify : this.overrideSettings.dnsEnhancedMode,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openEnumPicker('ov_dnsEnhancedMode', this.strings.dnsEnhancedMode, this.overrideSettings.dnsEnhancedMode, [
+              ['default', this.strings.dontModify],
+              ['fake-ip', 'fake-ip'],
+              ['redir-host', 'redir-host'],
+              ['normal', 'normal']
+            ]);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.nameserverList,
+          value: this.overrideSettings.dnsNameserver.length > 0 ? this.overrideSettings.dnsNameserver : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('dnsNameserver', this.strings.nameserverList, this.overrideSettings.dnsNameserver, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.fallbackList,
+          value: this.overrideSettings.dnsFallback.length > 0 ? this.overrideSettings.dnsFallback : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('dnsFallback', this.strings.fallbackList, this.overrideSettings.dnsFallback, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsDefaultNameserver,
+          value: this.overrideSettings.dnsDefaultNameserver.length > 0 ? this.overrideSettings.dnsDefaultNameserver : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('dnsDefaultNameserver', this.strings.dnsDefaultNameserver, this.overrideSettings.dnsDefaultNameserver, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.fakeIpFilter,
+          value: this.overrideSettings.fakeIpFilter.length > 0 ? this.overrideSettings.fakeIpFilter : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('fakeIpFilter', this.strings.fakeIpFilter, this.overrideSettings.fakeIpFilter, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.fakeIpFilterMode,
+          value: this.overrideSettings.fakeIpFilterMode === 'default' ? this.strings.dontModify : this.overrideSettings.fakeIpFilterMode,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openEnumPicker('ov_fakeIpFilterMode', this.strings.fakeIpFilterMode, this.overrideSettings.fakeIpFilterMode, [
+              ['default', this.strings.dontModify],
+              ['blacklist', 'blacklist'],
+              ['whitelist', 'whitelist']
+            ]);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsFallbackGeoip,
+          value: this.getTriStateLabel(this.overrideSettings.dnsFallbackGeoip),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('ov_dnsFallbackGeoip', this.strings.dnsFallbackGeoip, this.overrideSettings.dnsFallbackGeoip);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsFallbackGeoipCode,
+          value: this.overrideSettings.dnsFallbackGeoipCode.length > 0 ? this.overrideSettings.dnsFallbackGeoipCode : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('dnsFallbackGeoipCode', this.strings.dnsFallbackGeoipCode, this.overrideSettings.dnsFallbackGeoipCode, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsFallbackDomain,
+          value: this.overrideSettings.dnsFallbackDomain.length > 0 ? this.overrideSettings.dnsFallbackDomain : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('dnsFallbackDomain', this.strings.dnsFallbackDomain, this.overrideSettings.dnsFallbackDomain, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.dnsFallbackIpcidr,
+          value: this.overrideSettings.dnsFallbackIpcidr.length > 0 ? this.overrideSettings.dnsFallbackIpcidr : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('dnsFallbackIpcidr', this.strings.dnsFallbackIpcidr, this.overrideSettings.dnsFallbackIpcidr, false);
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+
+      Button(this.strings.resetOverride)
+        .width('100%')
+        .height(46)
+        .fontSize(this.sz(14.5))
+        .fontColor(this.palette.danger)
+        .backgroundColor(
+          this.pressedKey === 'btn_reset_ov' ? this.palette.bgDangerSoftPressed : this.palette.bgDangerSoft
+        )
+        .borderRadius(14)
+        .stateEffect(false)
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch('btn_reset_ov', ev);
+        })
+        .onClick(() => {
+          this.showResetModal = true;
+        })
+    }
+  }
+
+  @Builder
+  buildMetaSubPage() {
+    Column({ space: 14 }) {
+      Text(this.strings.metaCoreSection)
+        .fontSize(this.sz(12.5))
+        .fontColor(this.palette.textMuted)
+        .alignSelf(ItemAlign.Start)
+        .padding({ left: 8 })
+
+      Column() {
+        SettingValueRow({
+          title: this.strings.unifiedDelay,
+          value: this.getTriStateLabel(this.metaSettings.unifiedDelay),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_unifiedDelay', this.strings.unifiedDelay, this.metaSettings.unifiedDelay);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.geodataMode,
+          value: this.getTriStateLabel(this.metaSettings.geodataMode),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_geodataMode', this.strings.geodataMode, this.metaSettings.geodataMode);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.tcpConcurrent,
+          value: this.getTriStateLabel(this.metaSettings.tcpConcurrent),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_tcpConcurrent', this.strings.tcpConcurrent, this.metaSettings.tcpConcurrent);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.findProcessMode,
+          value: this.metaSettings.findProcessMode === 'default' ? this.strings.dontModify : this.metaSettings.findProcessMode,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openEnumPicker('meta_findProcessMode', this.strings.findProcessMode, this.metaSettings.findProcessMode, [
+              ['default', this.strings.dontModify],
+              ['off', 'off'],
+              ['strict', 'strict'],
+              ['always', 'always']
+            ]);
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+
+      Text(this.strings.snifferSection)
+        .fontSize(this.sz(12.5))
+        .fontColor(this.palette.textMuted)
+        .alignSelf(ItemAlign.Start)
+        .padding({ left: 8 })
+
+      Column() {
+        SettingValueRow({
+          title: this.strings.snifferEnable,
+          value: this.getTriStateLabel(this.metaSettings.snifferEnable),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_snifferEnable', this.strings.snifferEnable, this.metaSettings.snifferEnable);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.snifferHttpPorts,
+          value: this.metaSettings.snifferHttpPorts.length > 0 ? this.metaSettings.snifferHttpPorts : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('snifferHttpPorts', this.strings.snifferHttpPorts, this.metaSettings.snifferHttpPorts, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.snifferHttpOverrideDest,
+          value: this.getTriStateLabel(this.metaSettings.snifferHttpOverrideDest),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_snifferHttpOverrideDest', this.strings.snifferHttpOverrideDest, this.metaSettings.snifferHttpOverrideDest);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.snifferTlsPorts,
+          value: this.metaSettings.snifferTlsPorts.length > 0 ? this.metaSettings.snifferTlsPorts : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('snifferTlsPorts', this.strings.snifferTlsPorts, this.metaSettings.snifferTlsPorts, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.snifferTlsOverrideDest,
+          value: this.getTriStateLabel(this.metaSettings.snifferTlsOverrideDest),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_snifferTlsOverrideDest', this.strings.snifferTlsOverrideDest, this.metaSettings.snifferTlsOverrideDest);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.snifferQuicPorts,
+          value: this.metaSettings.snifferQuicPorts.length > 0 ? this.metaSettings.snifferQuicPorts : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('snifferQuicPorts', this.strings.snifferQuicPorts, this.metaSettings.snifferQuicPorts, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.snifferQuicOverrideDest,
+          value: this.getTriStateLabel(this.metaSettings.snifferQuicOverrideDest),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_snifferQuicOverrideDest', this.strings.snifferQuicOverrideDest, this.metaSettings.snifferQuicOverrideDest);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.forceDnsMapping,
+          value: this.getTriStateLabel(this.metaSettings.snifferForceDnsMapping),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_snifferForceDnsMapping', this.strings.forceDnsMapping, this.metaSettings.snifferForceDnsMapping);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.parsePureIp,
+          value: this.getTriStateLabel(this.metaSettings.snifferParsePureIp),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_snifferParsePureIp', this.strings.parsePureIp, this.metaSettings.snifferParsePureIp);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.overrideDest,
+          value: this.getTriStateLabel(this.metaSettings.snifferOverrideDest),
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openTriStatePicker('meta_snifferOverrideDest', this.strings.overrideDest, this.metaSettings.snifferOverrideDest);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.forceDomain,
+          value: this.metaSettings.snifferForceDomain.length > 0 ? this.metaSettings.snifferForceDomain : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('snifferForceDomain', this.strings.forceDomain, this.metaSettings.snifferForceDomain, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.skipDomain,
+          value: this.metaSettings.snifferSkipDomain.length > 0 ? this.metaSettings.snifferSkipDomain : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('snifferSkipDomain', this.strings.skipDomain, this.metaSettings.snifferSkipDomain, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.skipSrcAddress,
+          value: this.metaSettings.snifferSkipSrcAddress.length > 0 ? this.metaSettings.snifferSkipSrcAddress : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('snifferSkipSrcAddress', this.strings.skipSrcAddress, this.metaSettings.snifferSkipSrcAddress, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
+          title: this.strings.skipDstAddress,
+          value: this.metaSettings.snifferSkipDstAddress.length > 0 ? this.metaSettings.snifferSkipDstAddress : this.strings.dontModify,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('snifferSkipDstAddress', this.strings.skipDstAddress, this.metaSettings.snifferSkipDstAddress, false);
+          }
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+
+      Text(this.strings.geoFilesTitle)
+        .fontSize(this.sz(12.5))
+        .fontColor(this.palette.textMuted)
+        .alignSelf(ItemAlign.Start)
+        .padding({ left: 8 })
+
+      Column() {
+        ForEach(this.geoStatuses, (st: GeoFileStatus, idx: number) => {
+          if (idx > 0) {
+            Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+          }
+          Row({ space: 12 }) {
+            Column({ space: 3 }) {
+              Text(st.label)
+                .fontSize(this.sz(15))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.palette.textPrimary)
+              Text(st.exists ? `${st.fileName} · ${formatBytes(st.sizeBytes)}` : st.fileName)
+                .fontSize(this.sz(12))
+                .fontColor(st.exists ? this.palette.success : this.palette.danger)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Button(this.strings.importGeoFile)
+              .height(34)
+              .fontSize(this.sz(12.5))
+              .fontColor(this.palette.accent)
+              .backgroundColor(
+                this.pressedKey === `meta_geo_${st.fileName}` ? this.palette.bgPressed : this.palette.bgChipActive
+              )
+              .borderRadius(10)
+              .stateEffect(false)
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch(`meta_geo_${st.fileName}`, ev);
+              })
+              .onClick(() => {
+                this.onImportGeoFile(st.fileName);
+              })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 14, top: 12, bottom: 12 })
+        }, (st: GeoFileStatus) => `meta_${st.fileName}_${st.sizeBytes}`)
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .border({ width: 1, color: this.palette.border })
+
+      Button(this.strings.resetMeta)
+        .width('100%')
+        .height(46)
+        .fontSize(this.sz(14.5))
+        .fontColor(this.palette.danger)
+        .backgroundColor(
+          this.pressedKey === 'btn_reset_meta' ? this.palette.bgDangerSoftPressed : this.palette.bgDangerSoft
+        )
+        .borderRadius(14)
+        .stateEffect(false)
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch('btn_reset_meta', ev);
+        })
+        .onClick(() => {
+          this.showResetMetaModal = true;
+        })
+    }
+  }
+
+  @Builder
+  buildGeoSubPage() {
+    Column({ space: 14 }) {
+      Text(this.strings.geoFilesDesc)
+        .fontSize(this.sz(13))
+        .fontColor(this.palette.textMuted)
+        .alignSelf(ItemAlign.Start)
+
+      Column() {
+        ForEach(this.geoStatuses, (st: GeoFileStatus, idx: number) => {
+          if (idx > 0) {
+            Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+          }
+          Row({ space: 12 }) {
+            Column({ space: 3 }) {
+              Text(st.label)
+                .fontSize(this.sz(15))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.palette.textPrimary)
+              Text(st.exists ? `${st.fileName} · ${formatBytes(st.sizeBytes)}` : st.fileName)
+                .fontSize(this.sz(12))
+                .fontColor(st.exists ? this.palette.success : this.palette.danger)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Button(this.strings.importGeoFile)
+              .height(34)
+              .fontSize(this.sz(12.5))
+              .fontColor(this.palette.accent)
+              .backgroundColor(
+                this.pressedKey === `geo_${st.fileName}` ? this.palette.bgPressed : this.palette.bgChipActive
+              )
+              .borderRadius(10)
+              .stateEffect(false)
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch(`geo_${st.fileName}`, ev);
+              })
+              .onClick(() => {
+                this.onImportGeoFile(st.fileName);
+              })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 14, top: 12, bottom: 12 })
+        }, (st: GeoFileStatus) => `${st.fileName}_${st.sizeBytes}`)
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .border({ width: 1, color: this.palette.border })
+    }
+  }
+
+  @Builder
+  buildHelpSubPage() {
+    Column({ space: 14 }) {
+      Column() {
+        Row() {
+          Text(this.strings.clientVersionLabel).fontSize(this.sz(15)).fontColor(this.palette.textPrimary).layoutWeight(1)
+          Text(`v${APP_VERSION_NAME} (HarmonyOS NEXT)`).fontSize(this.sz(13.5)).fontColor(this.palette.textMuted)
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        Row() {
+          Text(this.strings.coreVersionLabel).fontSize(this.sz(15)).fontColor(this.palette.textPrimary).layoutWeight(1)
+          Text(this.coreVersion).fontSize(this.sz(13.5)).fontColor(this.palette.accent)
+        }
+        .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .border({ width: 1, color: this.palette.border })
+
+      Column() {
+        this.buildNavRow('link_wiki', '📖', 'Clash Meta Wiki', CLASH_WIKI_URL, () => {
+          openExternalUrl(CLASH_WIKI_URL, this.getUIContext());
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+        this.buildNavRow('link_mihomo', '⚙', 'MetaCubeX / mihomo (v1.19.35 · GPL-3.0)', MIHOMO_GITHUB_URL, () => {
+          openExternalUrl(MIHOMO_GITHUB_URL, this.getUIContext());
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+        this.buildNavRow('link_cmfa', '📱', 'ClashMetaForAndroid (v2.11.38 GeoDB · GPL-3.0)', CMFA_GITHUB_URL, () => {
+          openExternalUrl(CMFA_GITHUB_URL, this.getUIContext());
+        })
+      }
+      .width('100%')
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .clip(true)
+      .border({ width: 1, color: this.palette.border })
+
+      Column({ space: 8 }) {
+        Text(this.strings.disclaimerTitle)
+          .fontSize(this.sz(14.5))
+          .fontWeight(600)
+          .fontColor(this.palette.textPrimary)
+        Text(this.strings.disclaimerBody)
+          .fontSize(this.sz(13))
+          .lineHeight(this.sz(19))
+          .fontColor(this.palette.textSecondary)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .padding(16)
+      .backgroundColor(this.palette.bgCard)
+      .borderRadius(18)
+      .border({ width: 1, color: this.palette.border })
+    }
+  }
+
+  @Builder
+  buildFieldEditorModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.palette.bgOverlay)
+        .onClick(() => { this.editDialogField = ''; })
+
+      Column({ space: 14 }) {
+        Text(this.editDialogTitle)
+          .fontSize(this.sz(16.5))
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.palette.textPrimary)
+          .alignSelf(ItemAlign.Start)
+
+        TextInput({ text: this.editDialogValue })
+          .height(42)
+          .type(this.editDialogNumeric ? InputType.Number : InputType.Normal)
+          .fontSize(this.sz(14))
+          .fontColor(this.palette.textPrimary)
+          .backgroundColor(this.palette.bgInput)
+          .borderRadius(12)
+          .padding({ left: 12, right: 12 })
+          .onChange((v: string) => {
+            this.editDialogValue = v;
+          })
+
+        Row({ space: 10 }) {
+          Button(this.strings.cancel)
+            .layoutWeight(1)
+            .height(40)
+            .fontColor(this.palette.textSecondary)
+            .backgroundColor(this.pressedKey === 'edit_cancel' ? this.palette.bgPressed : this.palette.bgInput)
+            .borderRadius(12)
+            .stateEffect(false)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('edit_cancel', ev);
+            })
+            .onClick(() => { this.editDialogField = ''; })
+          Button(this.strings.confirm)
+            .layoutWeight(1)
+            .height(40)
+            .fontColor('#FFFFFF')
+            .backgroundColor(this.pressedKey === 'edit_confirm' ? this.palette.bgAccentPressed : this.palette.accent)
+            .borderRadius(12)
+            .stateEffect(false)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('edit_confirm', ev);
+            })
+            .onClick(() => { this.commitFieldEditor(); })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .constraintSize({ maxWidth: 380 })
+      .padding(20)
+      .borderRadius(20)
+      .backgroundColor(this.palette.bgCard)
+      .border({ width: 1, color: this.palette.border })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  buildResetConfirmModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.palette.bgOverlay)
+        .onClick(() => { this.showResetModal = false; })
+
+      Column({ space: 14 }) {
+        Text(this.strings.resetOverride)
+          .fontSize(this.sz(17))
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.palette.textPrimary)
+        Text(this.strings.resetOverrideConfirm)
+          .fontSize(this.sz(14))
+          .fontColor(this.palette.textSecondary)
+        Row({ space: 10 }) {
+          Button(this.strings.cancel)
+            .layoutWeight(1)
+            .height(40)
+            .fontColor(this.palette.textSecondary)
+            .backgroundColor(this.pressedKey === 'reset_ov_cancel' ? this.palette.bgPressed : this.palette.bgInput)
+            .borderRadius(12)
+            .stateEffect(false)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('reset_ov_cancel', ev);
+            })
+            .onClick(() => { this.showResetModal = false; })
+          Button(this.strings.confirm)
+            .layoutWeight(1)
+            .height(40)
+            .fontColor('#FFFFFF')
+            .backgroundColor(this.pressedKey === 'reset_ov_confirm' ? this.palette.bgDangerPressed : this.palette.danger)
+            .borderRadius(12)
+            .stateEffect(false)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('reset_ov_confirm', ev);
+            })
+            .onClick(() => {
+              this.showResetModal = false;
+              this.onResetOverride();
+              showToast(this.getUIContext(), this.strings.applyRestartTip);
+            })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .constraintSize({ maxWidth: 360 })
+      .padding(20)
+      .borderRadius(20)
+      .backgroundColor(this.palette.bgCard)
+      .border({ width: 1, color: this.palette.border })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  buildOptionPickerModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.palette.bgOverlay)
+        .onClick(() => { this.selectDialogField = ''; })
+
+      Column({ space: 8 }) {
+        Text(this.selectDialogTitle)
+          .fontSize(this.sz(16.5))
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.palette.textPrimary)
+          .alignSelf(ItemAlign.Start)
+          .padding({ bottom: 4 })
+
+        ForEach(this.selectDialogOptions, (opt: [string, string]) => {
+          Row({ space: 10 }) {
+            Text(opt[1])
+              .fontSize(this.sz(14.5))
+              .fontWeight(this.selectDialogCurrent === opt[0] ? 600 : FontWeight.Normal)
+              .fontColor(this.selectDialogCurrent === opt[0] ? this.palette.accent : this.palette.textPrimary)
+              .layoutWeight(1)
+            if (this.selectDialogCurrent === opt[0]) {
+              Text('✓')
+                .fontSize(this.sz(15))
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette.accent)
+            }
+          }
+          .width('100%')
+          .height(44)
+          .padding({ left: 14, right: 14 })
+          .borderRadius(12)
+          .backgroundColor(
+            this.pressedKey === `opt_${opt[0]}`
+              ? this.palette.bgPressed
+              : (this.selectDialogCurrent === opt[0] ? this.palette.bgChipActive : this.palette.bgInput)
+          )
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch(`opt_${opt[0]}`, ev);
+          })
+          .onClick(() => {
+            this.commitOptionSelection(opt[0]);
+          })
+        }, (opt: [string, string]) => `${opt[0]}_${opt[1]}`)
+
+        Button(this.strings.cancel)
+          .width('100%')
+          .height(40)
+          .margin({ top: 4 })
+          .fontColor(this.palette.textSecondary)
+          .backgroundColor(this.pressedKey === 'opt_cancel' ? this.palette.bgPressed : this.palette.bgInput)
+          .borderRadius(12)
+          .stateEffect(false)
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch('opt_cancel', ev);
+          })
+          .onClick(() => { this.selectDialogField = ''; })
+      }
+      .width('86%')
+      .constraintSize({ maxWidth: 380 })
+      .padding(20)
+      .borderRadius(20)
+      .backgroundColor(this.palette.bgCard)
+      .border({ width: 1, color: this.palette.border })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  buildResetMetaConfirmModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.palette.bgOverlay)
+        .onClick(() => { this.showResetMetaModal = false; })
+
+      Column({ space: 14 }) {
+        Text(this.strings.resetMeta)
+          .fontSize(this.sz(17))
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.palette.textPrimary)
+        Text(this.strings.resetMetaConfirm)
+          .fontSize(this.sz(14))
+          .fontColor(this.palette.textSecondary)
+        Row({ space: 10 }) {
+          Button(this.strings.cancel)
+            .layoutWeight(1)
+            .height(40)
+            .fontColor(this.palette.textSecondary)
+            .backgroundColor(this.pressedKey === 'reset_meta_cancel' ? this.palette.bgPressed : this.palette.bgInput)
+            .borderRadius(12)
+            .stateEffect(false)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('reset_meta_cancel', ev);
+            })
+            .onClick(() => { this.showResetMetaModal = false; })
+          Button(this.strings.confirm)
+            .layoutWeight(1)
+            .height(40)
+            .fontColor('#FFFFFF')
+            .backgroundColor(this.pressedKey === 'reset_meta_confirm' ? this.palette.bgDangerPressed : this.palette.danger)
+            .borderRadius(12)
+            .stateEffect(false)
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('reset_meta_confirm', ev);
+            })
+            .onClick(() => {
+              this.showResetMetaModal = false;
+              this.onResetMeta();
+              this.notifyRestartIfNeeded();
+            })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .constraintSize({ maxWidth: 360 })
+      .padding(20)
+      .borderRadius(20)
+      .backgroundColor(this.palette.bgCard)
+      .border({ width: 1, color: this.palette.border })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  build() {
+    Stack() {
+      Column() {
+        Row({ space: 8 }) {
+          if (this.subPage.length > 0) {
+            Text('←')
+              .fontSize(this.sz(20))
+              .fontColor(this.palette.textPrimary)
+              .padding({ left: 6, right: 10, top: 6, bottom: 6 })
+              .borderRadius(10)
+              .backgroundColor(this.pressedKey === 'nav_back' ? this.palette.bgPressed : Color.Transparent)
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch('nav_back', ev);
+              })
+              .onClick(() => {
+                this.goBack();
+              })
+          }
+          Text(this.getHeaderTitle())
+            .fontSize(this.sz(20))
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.palette.textPrimary)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 14, bottom: 10 })
+
+        Scroll() {
+          Column() {
+            if (this.subPage === '') {
+              this.buildMainSettings()
+            } else if (this.subPage === 'app') {
+              this.buildAppSubPage()
+            } else if (this.subPage === 'language') {
+              this.buildLanguageSubPage()
+            } else if (this.subPage === 'network') {
+              this.buildNetworkSubPage()
+            } else if (this.subPage === 'access_control') {
+              this.buildAccessControlSubPage()
+            } else if (this.subPage === 'override') {
+              this.buildOverrideSubPage()
+            } else if (this.subPage === 'meta') {
+              this.buildMetaSubPage()
+            } else if (this.subPage === 'geo') {
+              this.buildGeoSubPage()
+            } else if (this.subPage === 'help') {
+              this.buildHelpSubPage()
+            }
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 4, bottom: 32 })
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      }
+      .width('100%')
+      .height('100%')
+      .constraintSize({ maxWidth: 820 })
+
+      if (this.editDialogField.length > 0) {
+        this.buildFieldEditorModal()
+      }
+      if (this.selectDialogField.length > 0) {
+        this.buildOptionPickerModal()
+      }
+      if (this.showResetModal) {
+        this.buildResetConfirmModal()
+      }
+      if (this.showResetMetaModal) {
+        this.buildResetMetaConfirmModal()
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+}

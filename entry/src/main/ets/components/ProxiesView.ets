@@ -1,0 +1,889 @@
+﻿import {
+  AppLocaleStrings,
+  formatBytes,
+  ProxyGroup,
+  ProxyNode,
+  ProxyProviderItem,
+  ProxySortMode,
+  RuleProviderItem,
+  ThemePalette,
+  TunnelMode,
+  ZH_STRINGS
+} from '../model/Types';
+
+interface GroupWithIndex {
+  group: ProxyGroup;
+  origIndex: number;
+}
+
+interface NodeRowItem {
+  key: string;
+  nodes: ProxyNode[];
+}
+
+@Component
+export struct ProxiesView {
+  @Prop isRunning: boolean = false;
+  @Prop mode: TunnelMode = 'rule';
+  @Prop groups: ProxyGroup[] = [];
+  @Prop nodeMap: Record<string, ProxyNode> = {};
+  @Prop proxyProviders: ProxyProviderItem[] = [];
+  @Prop ruleProviders: RuleProviderItem[] = [];
+  @Prop activeGroupIndex: number = 0;
+  @Prop sortMode: ProxySortMode = 'default';
+  @Prop isTesting: boolean = false;
+  @Prop testingNodeName: string = '';
+  @Prop updatingProviderName: string = '';
+  @Prop isWideScreen: boolean = false;
+  @Prop fontScale: number = 1.0;
+  @Prop palette: ThemePalette;
+  @Prop strings: AppLocaleStrings = ZH_STRINGS;
+
+  onSelectGroup: (index: number) => void = () => {};
+  onSelectProxy: (groupName: string, proxyName: string) => void = () => {};
+  onTestGroupDelay: (groupName: string) => void = () => {};
+  onTestSingleDelay: (proxyName: string) => void = () => {};
+  onChangeSortMode: (mode: ProxySortMode) => void = () => {};
+  onUpdateProxyProvider: (name: string) => void = () => {};
+  onUpdateRuleProvider: (name: string) => void = () => {};
+  onUpdateAllProviders: () => void = () => {};
+
+  @State private subTab: 'nodes' | 'providers' = 'nodes';
+  @State private searchQuery: string = '';
+  @State private showSortMenu: boolean = false;
+  @State private contentWidthVp: number = 0;
+  @State private pressedKey: string = '';
+
+  private touchStartX: number = 0;
+  private touchStartY: number = 0;
+  private groupListScroller: Scroller = new Scroller();
+  private pillScroller: Scroller = new Scroller();
+  private isProgrammaticScroll: boolean = false;
+
+  private handleTouch(key: string, event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      if (event.touches.length > 0) {
+        this.touchStartX = event.touches[0].windowX;
+        this.touchStartY = event.touches[0].windowY;
+      }
+      this.pressedKey = key;
+    } else if (event.type === TouchType.Move) {
+      if (this.pressedKey === key && event.touches.length > 0) {
+        const dx = Math.abs(event.touches[0].windowX - this.touchStartX);
+        const dy = Math.abs(event.touches[0].windowY - this.touchStartY);
+        if (dx > 10 || dy > 10) {
+          this.pressedKey = '';
+        }
+      }
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      if (this.pressedKey === key) {
+        this.pressedKey = '';
+      }
+    }
+  }
+
+  private sz(base: number): number {
+    return Math.round(base * this.fontScale);
+  }
+
+  private getCurrentGroup(): ProxyGroup | null {
+    if (this.groups.length === 0) {
+      return null;
+    }
+    const idx = Math.max(0, Math.min(this.groups.length - 1, this.activeGroupIndex));
+    return this.groups[idx];
+  }
+
+  private getNodesForGroup(grp: ProxyGroup): ProxyNode[] {
+    const q = this.searchQuery.trim().toLowerCase();
+    const items: ProxyNode[] = [];
+    for (let i = 0; i < grp.all.length; i++) {
+      const nName = grp.all[i];
+      const info = this.nodeMap[nName];
+      const node: ProxyNode = info !== undefined ? info : {
+        name: nName,
+        type: 'Unknown',
+        delay: 0,
+        alive: true,
+        udp: false
+      };
+      if (q.length > 0) {
+        const matchName = node.name.toLowerCase().indexOf(q) >= 0;
+        const matchType = node.type.toLowerCase().indexOf(q) >= 0;
+        if (!matchName && !matchType) {
+          continue;
+        }
+      }
+      items.push(node);
+    }
+
+    if (this.sortMode === 'title') {
+      items.sort((a: ProxyNode, b: ProxyNode): number => a.name.localeCompare(b.name));
+    } else if (this.sortMode === 'delay') {
+      items.sort((a: ProxyNode, b: ProxyNode): number => {
+        const da = a.delay > 0 ? a.delay : 999999;
+        const db = b.delay > 0 ? b.delay : 999999;
+        return da - db;
+      });
+    }
+    return items;
+  }
+
+  private getVisibleGroups(): GroupWithIndex[] {
+    const q = this.searchQuery.trim();
+    const out: GroupWithIndex[] = [];
+    for (let i = 0; i < this.groups.length; i++) {
+      const grp = this.groups[i];
+      if (q.length > 0 && this.getNodesForGroup(grp).length === 0) {
+        continue;
+      }
+      out.push({ group: grp, origIndex: i });
+    }
+    return out;
+  }
+
+  private chunkGroupNodes(grp: ProxyGroup): NodeRowItem[] {
+    const nodes = this.getNodesForGroup(grp);
+    const cols = this.getEffectiveColumns();
+    const rows: NodeRowItem[] = [];
+    for (let i = 0; i < nodes.length; i += cols) {
+      const slice: ProxyNode[] = [];
+      let key = `${grp.name}_${i}`;
+      for (let j = 0; j < cols && i + j < nodes.length; j++) {
+        const n = nodes[i + j];
+        slice.push(n);
+        key += `|${n.name}_${n.delay}`;
+      }
+      key += `|${grp.now}`;
+      rows.push({ key: key, nodes: slice });
+    }
+    return rows;
+  }
+
+  private getEmptySpacerCount(rowLen: number): number[] {
+    const cols = this.getEffectiveColumns();
+    const diff = cols - rowLen;
+    const arr: number[] = [];
+    for (let i = 0; i < diff; i++) {
+      arr.push(i);
+    }
+    return arr;
+  }
+
+  private jumpToGroup(origIdx: number): void {
+    this.onSelectGroup(origIdx);
+    const vis = this.getVisibleGroups();
+    let visIdx = -1;
+    for (let i = 0; i < vis.length; i++) {
+      if (vis[i].origIndex === origIdx) {
+        visIdx = i;
+        break;
+      }
+    }
+    if (visIdx >= 0) {
+      this.isProgrammaticScroll = true;
+      try {
+        this.groupListScroller.scrollToIndex(visIdx, true, ScrollAlign.START);
+      } catch (e) {
+        // ignore
+      }
+      try {
+        this.pillScroller.scrollToIndex(origIdx, true, ScrollAlign.CENTER);
+      } catch (e) {
+        // ignore
+      }
+      setTimeout(() => {
+        this.isProgrammaticScroll = false;
+      }, 450);
+    }
+  }
+
+  private getDelayColor(delay: number): string {
+    if (delay <= 0) {
+      return this.palette.textMuted;
+    }
+    if (delay < 150) {
+      return this.palette.success;
+    }
+    if (delay < 400) {
+      return this.palette.warning;
+    }
+    return this.palette.danger;
+  }
+
+  private getDelayBg(delay: number): string {
+    if (delay <= 0) {
+      return this.palette.bgChip;
+    }
+    if (delay < 150) {
+      return this.palette.bgSuccessSoft;
+    }
+    if (delay < 400) {
+      return this.palette.bgWarningSoft;
+    }
+    return this.palette.bgDangerSoft;
+  }
+
+  private getMaxAllowedColumns(): number {
+    const actualWidth = this.contentWidthVp > 0 ? this.contentWidthVp : (this.isWideScreen ? 760 : 360);
+    const avail = Math.max(200, actualWidth - 28);
+    return Math.max(1, Math.min(4, Math.floor((avail + 8) / 158)));
+  }
+
+  private getEffectiveColumns(): number {
+    return this.getMaxAllowedColumns();
+  }
+
+  private getEstimatedCardWidth(): number {
+    const actualWidth = this.contentWidthVp > 0 ? this.contentWidthVp : (this.isWideScreen ? 760 : 360);
+    const avail = Math.max(200, actualWidth - 28);
+    const cols = this.getEffectiveColumns();
+    return (avail - (cols - 1) * 8) / cols;
+  }
+
+  private isSelectableGroup(grp: ProxyGroup | null): boolean {
+    if (grp === null) {
+      return false;
+    }
+    return grp.type === 'Selector' || grp.type === 'Fallback';
+  }
+
+  @Builder
+  buildSortMenu() {
+    Column({ space: 2 }) {
+      ForEach(['default', 'title', 'delay'], (m: string) => {
+        Row() {
+          Text(m === 'default' ? this.strings.sortDefault : (m === 'title' ? this.strings.sortName : this.strings.sortDelay))
+            .fontSize(this.sz(14))
+            .fontColor(this.palette.textPrimary)
+            .layoutWeight(1)
+          if (this.sortMode === m) {
+            Text('✓')
+              .fontSize(this.sz(14))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette.accent)
+          }
+        }
+        .width('100%')
+        .height(40)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(
+          this.pressedKey === `sort_${m}`
+            ? this.palette.bgPressed
+            : (this.sortMode === m ? this.palette.bgChipActive : Color.Transparent)
+        )
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch(`sort_${m}`, ev);
+        })
+        .onClick(() => {
+          this.showSortMenu = false;
+          this.onChangeSortMode(m as ProxySortMode);
+        })
+      }, (m: string) => m)
+    }
+    .width(168)
+    .padding(6)
+    .backgroundColor(this.palette.bgCard)
+    .borderRadius(14)
+  }
+
+  @Builder
+  buildTopHeader() {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Row({ space: 4 }) {
+          Row() {
+            Text(this.strings.proxiesTabNodes)
+              .fontSize(this.sz(13.5))
+              .fontWeight(this.subTab === 'nodes' ? 600 : FontWeight.Medium)
+              .fontColor(this.subTab === 'nodes' ? this.palette.textPrimary : this.palette.textMuted)
+          }
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .borderRadius(10)
+          .backgroundColor(
+            this.pressedKey === 'tab_nodes'
+              ? this.palette.bgPressed
+              : (this.subTab === 'nodes' ? this.palette.bgCard : Color.Transparent)
+          )
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch('tab_nodes', ev);
+          })
+          .onClick(() => {
+            this.subTab = 'nodes';
+          })
+
+          Row() {
+            Text(this.strings.proxiesTabProviders)
+              .fontSize(this.sz(13.5))
+              .fontWeight(this.subTab === 'providers' ? 600 : FontWeight.Medium)
+              .fontColor(this.subTab === 'providers' ? this.palette.textPrimary : this.palette.textMuted)
+          }
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .borderRadius(10)
+          .backgroundColor(
+            this.pressedKey === 'tab_providers'
+              ? this.palette.bgPressed
+              : (this.subTab === 'providers' ? this.palette.bgCard : Color.Transparent)
+          )
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch('tab_providers', ev);
+          })
+          .onClick(() => {
+            this.subTab = 'providers';
+          })
+        }
+        .padding(3)
+        .borderRadius(12)
+        .backgroundColor(this.palette.bgInput)
+
+        Blank()
+
+        if (this.subTab === 'nodes' && this.isRunning && this.groups.length > 0) {
+          Row() {
+            Text('⇅')
+              .fontSize(this.sz(15))
+              .fontColor(this.palette.textPrimary)
+          }
+          .width(36)
+          .height(36)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(10)
+          .backgroundColor(this.pressedKey === 'btn_sort' ? this.palette.bgPressed : this.palette.bgCard)
+          .border({ width: 1, color: this.palette.border })
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch('btn_sort', ev);
+          })
+          .onClick(() => {
+            this.showSortMenu = true;
+          })
+          .bindMenu(this.showSortMenu, this.buildSortMenu(), {
+            placement: Placement.BottomRight,
+            backgroundColor: this.palette.bgCard,
+            backgroundBlurStyle: BlurStyle.NONE,
+            borderRadius: 14,
+            onDisappear: () => {
+              this.showSortMenu = false;
+            }
+          })
+
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 6 }) {
+              if (this.isTesting) {
+                LoadingProgress().width(15).height(15).color('#FFFFFF')
+              } else {
+                Text('⚡').fontSize(this.sz(13)).fontColor('#FFFFFF')
+              }
+              Text(this.isTesting ? this.strings.testingDelay : this.strings.delayTestBtn)
+                .fontSize(this.sz(13))
+                .fontWeight(600)
+                .fontColor('#FFFFFF')
+            }
+            .padding({ left: 12, right: 12 })
+          }
+          .height(36)
+          .borderRadius(10)
+          .backgroundColor(this.pressedKey === 'btn_test_delay' ? this.palette.bgAccentPressed : this.palette.accent)
+          .stateEffect(false)
+          .enabled(!this.isTesting)
+          .onTouch((ev: TouchEvent) => {
+            if (!this.isTesting) {
+              this.handleTouch('btn_test_delay', ev);
+            }
+          })
+          .onClick(() => {
+            const grp = this.getCurrentGroup();
+            if (grp !== null) {
+              this.onTestGroupDelay(grp.name);
+            }
+          })
+        } else if (this.subTab === 'providers' && this.isRunning && (this.proxyProviders.length > 0 || this.ruleProviders.length > 0)) {
+          Button({ type: ButtonType.Normal }) {
+            Text(this.strings.updateAll)
+              .fontSize(this.sz(13))
+              .fontWeight(600)
+              .fontColor('#FFFFFF')
+              .padding({ left: 12, right: 12 })
+          }
+          .height(36)
+          .borderRadius(10)
+          .backgroundColor(this.pressedKey === 'btn_update_all_prov' ? this.palette.bgAccentPressed : this.palette.accent)
+          .stateEffect(false)
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch('btn_update_all_prov', ev);
+          })
+          .onClick(() => {
+            this.onUpdateAllProviders();
+          })
+        }
+      }
+      .width('100%')
+
+      if (this.subTab === 'nodes' && this.isRunning && this.groups.length > 0) {
+        TextInput({ placeholder: this.strings.searchProxyPlaceholder, text: this.searchQuery })
+          .height(40)
+          .fontSize(this.sz(14))
+          .fontColor(this.palette.textPrimary)
+          .placeholderColor(this.palette.textMuted)
+          .backgroundColor(this.palette.bgCard)
+          .borderRadius(12)
+          .border({ width: 1, color: this.palette.border })
+          .padding({ left: 14, right: 14 })
+          .onChange((val: string) => {
+            this.searchQuery = val;
+          })
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+  }
+
+  @Builder
+  buildGroupPills() {
+    List({ scroller: this.pillScroller, space: 8 }) {
+      ForEach(this.groups, (grp: ProxyGroup, index: number) => {
+        ListItem() {
+          Column({ space: 2 }) {
+            Row({ space: 6 }) {
+              Text(grp.name)
+                .fontSize(this.sz(13.5))
+                .fontWeight(this.activeGroupIndex === index ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(this.activeGroupIndex === index ? this.palette.accent : this.palette.textPrimary)
+                .maxLines(1)
+              Text(grp.type)
+                .fontSize(this.sz(10.5))
+                .fontColor(this.activeGroupIndex === index ? this.palette.accent : this.palette.textMuted)
+            }
+            Text(grp.now.length > 0 ? grp.now : '-')
+              .fontSize(this.sz(11))
+              .fontColor(this.palette.textMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 140 })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .borderRadius(14)
+          .backgroundColor(
+            this.pressedKey === `grp_pill_${index}`
+              ? this.palette.bgPressed
+              : (this.activeGroupIndex === index ? this.palette.bgChipActive : this.palette.bgCard)
+          )
+          .border({
+            width: this.activeGroupIndex === index ? 1.5 : 1,
+            color: this.activeGroupIndex === index ? this.palette.borderActive : this.palette.border
+          })
+          .onTouch((ev: TouchEvent) => {
+            this.handleTouch(`grp_pill_${index}`, ev);
+          })
+          .onClick(() => {
+            this.jumpToGroup(index);
+          })
+        }
+      }, (grp: ProxyGroup, index: number) => `${grp.name}_${grp.now}_${this.activeGroupIndex === index}`)
+    }
+    .listDirection(Axis.Horizontal)
+    .scrollBar(BarState.Off)
+    .width('100%')
+    .height(58)
+    .padding({ left: 16, right: 16, top: 2, bottom: 6 })
+  }
+
+  @Builder
+  buildGroupSectionHeader(grp: ProxyGroup, origIndex: number) {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Row({ space: 6 }) {
+          Text(grp.name)
+            .fontSize(this.sz(15))
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.activeGroupIndex === origIndex ? this.palette.accent : this.palette.textPrimary)
+            .maxLines(1)
+          Text(grp.type)
+            .fontSize(this.sz(10.5))
+            .fontColor(this.palette.textMuted)
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(6)
+            .backgroundColor(this.palette.bgChip)
+        }
+        Text(grp.now.length > 0 ? `${grp.now} · ${grp.all.length}` : `${grp.all.length}`)
+          .fontSize(this.sz(11.5))
+          .fontColor(this.palette.textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Row({ space: 4 }) {
+        Text('⚡')
+          .fontSize(this.sz(12))
+          .fontColor(this.palette.accent)
+        Text(this.strings.delayTestBtn)
+          .fontSize(this.sz(12))
+          .fontWeight(600)
+          .fontColor(this.palette.accent)
+      }
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .borderRadius(10)
+      .backgroundColor(this.pressedKey === `grp_test_${origIndex}` ? this.palette.bgPressed : this.palette.bgChipActive)
+      .onTouch((ev: TouchEvent) => {
+        this.handleTouch(`grp_test_${origIndex}`, ev);
+      })
+      .onClick(() => {
+        this.onSelectGroup(origIndex);
+        this.onTestGroupDelay(grp.name);
+      })
+    }
+    .width('100%')
+    .padding({ top: 8, bottom: 8 })
+    .backgroundColor(this.palette.bgPage)
+  }
+
+  @Builder
+  buildNodesContent() {
+    if (!this.isRunning) {
+      Column({ space: 12 }) {
+        Text('🌐')
+          .fontSize(38)
+        Text(this.strings.startVpnToManageProxies)
+          .fontSize(this.sz(14.5))
+          .fontColor(this.palette.textMuted)
+          .textAlign(TextAlign.Center)
+          .padding({ left: 24, right: 24 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+    } else if (this.groups.length === 0) {
+      Column({ space: 10 }) {
+        Text(this.strings.noProxyGroupsHint)
+          .fontSize(this.sz(14.5))
+          .fontColor(this.palette.textMuted)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+    } else {
+      Column() {
+        this.buildGroupPills()
+
+        List({ scroller: this.groupListScroller, space: 8 }) {
+          ForEach(this.getVisibleGroups(), (entry: GroupWithIndex) => {
+            ListItemGroup({ header: this.buildGroupSectionHeader(entry.group, entry.origIndex), space: 8 }) {
+              ForEach(this.chunkGroupNodes(entry.group), (rowItem: NodeRowItem) => {
+                ListItem() {
+                  Row({ space: 8 }) {
+                    ForEach(rowItem.nodes, (node: ProxyNode) => {
+                      Column() {
+                        this.buildNodeCard(entry.group, node)
+                      }
+                      .layoutWeight(1)
+                    }, (node: ProxyNode) => `${entry.group.name}_${node.name}_${node.delay}_${entry.group.now}_${this.getEffectiveColumns()}_${Math.round(this.getEstimatedCardWidth())}`)
+
+                    ForEach(this.getEmptySpacerCount(rowItem.nodes.length), (slot: number) => {
+                      Column().layoutWeight(1)
+                    }, (slot: number) => `${rowItem.key}_empty_${slot}_${this.getEffectiveColumns()}`)
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Top)
+                }
+              }, (rowItem: NodeRowItem) => `${rowItem.key}_${this.getEffectiveColumns()}`)
+            }
+          }, (entry: GroupWithIndex) => `${entry.group.name}_${entry.group.now}_${this.activeGroupIndex === entry.origIndex}_${this.getEffectiveColumns()}`)
+        }
+        .sticky(StickyStyle.Header)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .layoutWeight(1)
+        .width('100%')
+        .padding({ left: 14, right: 14, bottom: 24 })
+        .onScrollIndex((start: number) => {
+          if (this.isProgrammaticScroll) {
+            return;
+          }
+          const vis = this.getVisibleGroups();
+          if (start >= 0 && start < vis.length) {
+            const mappedIdx = vis[start].origIndex;
+            if (mappedIdx !== this.activeGroupIndex) {
+              this.onSelectGroup(mappedIdx);
+              try {
+                this.pillScroller.scrollToIndex(mappedIdx, true, ScrollAlign.CENTER);
+              } catch (e) {
+                // ignore
+              }
+            }
+          }
+        })
+      }
+      .layoutWeight(1)
+      .width('100%')
+    }
+  }
+
+  @Builder
+  buildNodeCard(grp: ProxyGroup, node: ProxyNode) {
+    Column({ space: 6 }) {
+      Row({ space: 5 }) {
+        Text(node.name)
+          .fontSize(this.sz(13.5))
+          .fontWeight(grp.now === node.name ? FontWeight.Bold : FontWeight.Medium)
+          .fontColor(grp.now === node.name ? this.palette.accent : this.palette.textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        if (grp.now === node.name) {
+          Text('✓')
+            .fontSize(this.sz(12.5))
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.palette.accent)
+        }
+      }
+      .width('100%')
+
+      Row({ space: 5 }) {
+        Text(node.type)
+          .fontSize(this.sz(10.5))
+          .fontColor(this.palette.textSecondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: this.getEstimatedCardWidth() < 185 ? 62 : 84 })
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(6)
+          .backgroundColor(this.palette.bgElevated)
+
+        if (node.udp && this.getEstimatedCardWidth() >= 195) {
+          Text('UDP')
+            .fontSize(this.sz(10))
+            .fontColor(this.palette.textMuted)
+            .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+            .borderRadius(6)
+            .backgroundColor(this.palette.bgElevated)
+            .flexShrink(0)
+        }
+
+        Blank()
+
+        Row() {
+          if (this.testingNodeName === node.name) {
+            LoadingProgress().width(12).height(12).color(this.palette.accent)
+          } else {
+            Text(node.delay > 0 ? `${node.delay} ms` : '--')
+              .fontSize(this.sz(11))
+              .fontWeight(600)
+              .fontColor(this.getDelayColor(node.delay))
+              .maxLines(1)
+          }
+        }
+        .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+        .borderRadius(7)
+        .backgroundColor(
+          this.pressedKey === `node_delay_${grp.name}_${node.name}`
+            ? this.palette.bgPressed
+            : this.getDelayBg(node.delay)
+        )
+        .flexShrink(0)
+        .onTouch((ev: TouchEvent) => {
+          ev.stopPropagation();
+          this.handleTouch(`node_delay_${grp.name}_${node.name}`, ev);
+        })
+        .onClick(() => {
+          this.onTestSingleDelay(node.name);
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding({ left: 10, right: 10, top: 9, bottom: 9 })
+    .borderRadius(13)
+    .clip(true)
+    .backgroundColor(
+      this.pressedKey === `node_${grp.name}_${node.name}`
+        ? this.palette.bgPressed
+        : (grp.now === node.name ? this.palette.bgChipActive : this.palette.bgCard)
+    )
+    .border({
+      width: grp.now === node.name ? 1.5 : 1,
+      color: grp.now === node.name ? this.palette.borderActive : this.palette.border
+    })
+    .onTouch((ev: TouchEvent) => {
+      this.handleTouch(`node_${grp.name}_${node.name}`, ev);
+    })
+    .onClick(() => {
+      if (this.isSelectableGroup(grp)) {
+        this.onSelectProxy(grp.name, node.name);
+      } else {
+        this.onTestSingleDelay(node.name);
+      }
+    })
+  }
+
+  @Builder
+  buildProvidersContent() {
+    if (!this.isRunning) {
+      Column() {
+        Text(this.strings.startVpnToManageProxies)
+          .fontSize(this.sz(14.5))
+          .fontColor(this.palette.textMuted)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+    } else if (this.proxyProviders.length === 0 && this.ruleProviders.length === 0) {
+      Column() {
+        Text(this.strings.noProviders)
+          .fontSize(this.sz(14.5))
+          .fontColor(this.palette.textMuted)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+    } else {
+      Scroll() {
+        Column({ space: 14 }) {
+          if (this.proxyProviders.length > 0) {
+            Text(this.strings.proxyProvidersTitle)
+              .fontSize(this.sz(13))
+              .fontWeight(600)
+              .fontColor(this.palette.textMuted)
+              .alignSelf(ItemAlign.Start)
+
+            ForEach(this.proxyProviders, (p: ProxyProviderItem) => {
+              Column({ space: 8 }) {
+                Row({ space: 10 }) {
+                  Column({ space: 3 }) {
+                    Text(p.name)
+                      .fontSize(this.sz(15))
+                      .fontWeight(600)
+                      .fontColor(this.palette.textPrimary)
+                    Text(`${p.vehicleType} · ${p.proxyCount} nodes`)
+                      .fontSize(this.sz(12))
+                      .fontColor(this.palette.textMuted)
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+
+                  if (this.updatingProviderName === p.name) {
+                    LoadingProgress().width(20).height(20).color(this.palette.accent)
+                  } else {
+                    Text('↻')
+                      .fontSize(this.sz(18))
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.palette.accent)
+                      .padding(6)
+                      .borderRadius(8)
+                      .backgroundColor(this.pressedKey === `prov_proxy_${p.name}` ? this.palette.bgPressed : Color.Transparent)
+                      .onTouch((ev: TouchEvent) => {
+                        this.handleTouch(`prov_proxy_${p.name}`, ev);
+                      })
+                      .onClick(() => {
+                        this.onUpdateProxyProvider(p.name);
+                      })
+                  }
+                }
+                .width('100%')
+
+                if (p.total > 0) {
+                  Progress({
+                    value: Math.min(p.total, p.upload + p.download),
+                    total: p.total,
+                    type: ProgressType.Linear
+                  })
+                    .width('100%')
+                    .height(5)
+                    .color(this.palette.accent)
+                    .backgroundColor(this.palette.bgInput)
+
+                  Text(`${formatBytes(p.upload + p.download)} / ${formatBytes(p.total)}`)
+                    .fontSize(this.sz(11.5))
+                    .fontColor(this.palette.textSecondary)
+                }
+              }
+              .width('100%')
+              .padding(14)
+              .borderRadius(14)
+              .backgroundColor(this.palette.bgCard)
+              .border({ width: 1, color: this.palette.border })
+            }, (p: ProxyProviderItem) => `${p.name}_${p.updatedAt}`)
+          }
+
+          if (this.ruleProviders.length > 0) {
+            Text(this.strings.ruleProvidersTitle)
+              .fontSize(this.sz(13))
+              .fontWeight(600)
+              .fontColor(this.palette.textMuted)
+              .alignSelf(ItemAlign.Start)
+              .margin({ top: 4 })
+
+            ForEach(this.ruleProviders, (rp: RuleProviderItem) => {
+              Row({ space: 10 }) {
+                Column({ space: 3 }) {
+                  Text(rp.name)
+                    .fontSize(this.sz(15))
+                    .fontWeight(600)
+                    .fontColor(this.palette.textPrimary)
+                  Text(`${rp.behavior} · ${rp.vehicleType} · ${rp.ruleCount} rules`)
+                    .fontSize(this.sz(12))
+                    .fontColor(this.palette.textMuted)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                if (this.updatingProviderName === rp.name) {
+                  LoadingProgress().width(20).height(20).color(this.palette.accent)
+                } else {
+                  Text('↻')
+                    .fontSize(this.sz(18))
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.palette.accent)
+                    .padding(6)
+                    .borderRadius(8)
+                    .backgroundColor(this.pressedKey === `prov_rule_${rp.name}` ? this.palette.bgPressed : Color.Transparent)
+                    .onTouch((ev: TouchEvent) => {
+                      this.handleTouch(`prov_rule_${rp.name}`, ev);
+                    })
+                    .onClick(() => {
+                      this.onUpdateRuleProvider(rp.name);
+                    })
+                }
+              }
+              .width('100%')
+              .padding(14)
+              .borderRadius(14)
+              .backgroundColor(this.palette.bgCard)
+              .border({ width: 1, color: this.palette.border })
+            }, (rp: RuleProviderItem) => `${rp.name}_${rp.updatedAt}`)
+          }
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 4, bottom: 28 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+    }
+  }
+
+  build() {
+    Column() {
+      this.buildTopHeader()
+      if (this.subTab === 'nodes') {
+        this.buildNodesContent()
+      } else {
+        this.buildProvidersContent()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .constraintSize({ maxWidth: 1080 })
+    .onAreaChange((_oldVal: Area, newVal: Area) => {
+      const w = Number(newVal.width);
+      if (w > 0 && Math.abs(w - this.contentWidthVp) >= 4) {
+        this.contentWidthVp = w;
+      }
+    })
+  }
+}

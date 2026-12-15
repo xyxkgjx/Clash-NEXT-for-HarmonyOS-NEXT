@@ -1,0 +1,587 @@
+import { common } from '@kit.AbilityKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import {
+  AccessControlMode,
+  AppPreferences,
+  DEFAULT_CONTROLLER_PORT,
+  DEFAULT_TEST_URL,
+  LanguageMode,
+  MetaFeatureSettings,
+  NetworkSettings,
+  OverrideSettings,
+  ProfileItem,
+  ProxySortMode,
+  RuntimeVpnState,
+  ThemeMode,
+  TunStackMode,
+  TunnelMode
+} from '../model/Types';
+import { normalizeStoredLanguageMode } from './LocaleService';
+
+const DOMAIN = 0x0000;
+const TAG = 'ClashStorage';
+
+interface SerializedPreferences {
+  themeMode?: string;
+  languageMode?: string;
+  fontScale?: number;
+  autoRestart?: boolean;
+  showTrafficInNotice?: boolean;
+  proxyColumns?: number;
+  proxySort?: string;
+  testUrl?: string;
+  selectedMode?: string;
+  railCollapsed?: boolean;
+}
+
+interface SerializedNetwork {
+  routeSystemTraffic?: boolean;
+  bypassPrivateNetwork?: boolean;
+  dnsHijacking?: boolean;
+  allowBypass?: boolean;
+  allowIpv6?: boolean;
+  systemProxy?: boolean;
+  stackMode?: string;
+  accessControlMode?: string;
+  accessControlPackages?: string[];
+  customPackages?: string[];
+}
+
+interface SerializedOverride {
+  httpPort?: number;
+  socksPort?: number;
+  mixedPort?: number;
+  redirectPort?: number;
+  tproxyPort?: number;
+  authentication?: string;
+  allowLan?: string;
+  ipv6?: string;
+  bindAddress?: string;
+  logLevel?: string;
+  controllerPort?: number;
+  hosts?: string;
+  dnsEnable?: string;
+  dnsPreferH3?: string;
+  dnsListen?: string;
+  dnsIpv6?: string;
+  dnsUseHosts?: string;
+  dnsEnhancedMode?: string;
+  appendSystemDns?: boolean;
+  dnsNameserver?: string;
+  dnsFallback?: string;
+  dnsDefaultNameserver?: string;
+  fakeIpFilter?: string;
+  fakeIpFilterMode?: string;
+  dnsFallbackGeoip?: string;
+  dnsFallbackGeoipCode?: string;
+  dnsFallbackDomain?: string;
+  dnsFallbackIpcidr?: string;
+}
+
+interface SerializedMeta {
+  unifiedDelay?: string;
+  geodataMode?: string;
+  tcpConcurrent?: string;
+  findProcessMode?: string;
+  snifferEnable?: string;
+  snifferHttpPorts?: string;
+  snifferHttpOverrideDest?: string;
+  snifferTlsPorts?: string;
+  snifferTlsOverrideDest?: string;
+  snifferQuicPorts?: string;
+  snifferQuicOverrideDest?: string;
+  snifferForceDnsMapping?: string;
+  snifferParsePureIp?: string;
+  snifferOverrideDest?: string;
+  snifferForceDomain?: string;
+  snifferSkipDomain?: string;
+  snifferSkipSrcAddress?: string;
+  snifferSkipDstAddress?: string;
+  geoIpUrl?: string;
+  mmdbUrl?: string;
+  geoSiteUrl?: string;
+}
+
+interface SerializedProfile {
+  id?: string;
+  name?: string;
+  type?: string;
+  url?: string;
+  filePath?: string;
+  updatedAt?: number;
+  updateIntervalMin?: number;
+  upload?: number;
+  download?: number;
+  total?: number;
+  expire?: number;
+  active?: boolean;
+}
+
+interface SerializedVpnState {
+  running?: boolean;
+  controllerHost?: string;
+  controllerPort?: number;
+  secret?: string;
+  startedAt?: number;
+  activeProfileId?: string;
+  activeProfileName?: string;
+  mode?: string;
+  error?: string;
+}
+
+export class StorageService {
+  private filesDir: string = '';
+
+  init(context: common.Context): void {
+    this.filesDir = context.filesDir;
+    this.ensureDirs();
+  }
+
+  private ensureDirs(): void {
+    if (this.filesDir.length === 0) {
+      return;
+    }
+    const dirs: string[] = [
+      `${this.filesDir}/config`,
+      `${this.filesDir}/profiles`,
+      `${this.filesDir}/clash`
+    ];
+    for (let i = 0; i < dirs.length; i++) {
+      try {
+        if (!fs.accessSync(dirs[i])) {
+          fs.mkdirSync(dirs[i], true);
+        }
+      } catch (e) {
+        try {
+          fs.mkdirSync(dirs[i], true);
+        } catch (err) {
+          hilog.warn(DOMAIN, TAG, 'mkdir %{public}s err: %{public}s', dirs[i], JSON.stringify(err));
+        }
+      }
+    }
+  }
+
+  getProfilesDir(): string {
+    return `${this.filesDir}/profiles`;
+  }
+
+  getClashHomeDir(): string {
+    return `${this.filesDir}/clash`;
+  }
+
+  private readTextFile(path: string): string {
+    try {
+      if (!fs.accessSync(path)) {
+        return '';
+      }
+      return fs.readTextSync(path);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  private writeTextFile(path: string, content: string): void {
+    try {
+      this.ensureDirs();
+      const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+      try {
+        fs.writeSync(file.fd, content);
+      } finally {
+        fs.closeSync(file);
+      }
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'writeTextFile %{public}s failed: %{public}s', path, JSON.stringify(err));
+    }
+  }
+
+  loadPreferences(): AppPreferences {
+    const out = new AppPreferences();
+    const raw = this.readTextFile(`${this.filesDir}/config/preferences.json`);
+    if (raw.length === 0) {
+      return out;
+    }
+    try {
+      const p = JSON.parse(raw) as SerializedPreferences;
+      if (p.themeMode === 'system' || p.themeMode === 'light' || p.themeMode === 'dark') {
+        out.themeMode = p.themeMode as ThemeMode;
+      }
+      if (p.languageMode !== undefined) {
+        out.languageMode = normalizeStoredLanguageMode(p.languageMode);
+      }
+      if (p.fontScale !== undefined && p.fontScale >= 0.8 && p.fontScale <= 1.4) {
+        out.fontScale = p.fontScale;
+      }
+      if (p.autoRestart !== undefined) {
+        out.autoRestart = p.autoRestart === true;
+      }
+      if (p.showTrafficInNotice !== undefined) {
+        out.showTrafficInNotice = p.showTrafficInNotice === true;
+      }
+      if (p.proxyColumns !== undefined && p.proxyColumns >= 0 && p.proxyColumns <= 4) {
+        out.proxyColumns = Math.floor(p.proxyColumns);
+      }
+      if (p.proxySort === 'default' || p.proxySort === 'title' || p.proxySort === 'delay') {
+        out.proxySort = p.proxySort as ProxySortMode;
+      }
+      if (p.testUrl !== undefined && p.testUrl.length > 0) {
+        out.testUrl = p.testUrl;
+      } else {
+        out.testUrl = DEFAULT_TEST_URL;
+      }
+      if (p.selectedMode === 'rule' || p.selectedMode === 'global' || p.selectedMode === 'direct') {
+        out.selectedMode = p.selectedMode as TunnelMode;
+      }
+      if (p.railCollapsed !== undefined) {
+        out.railCollapsed = p.railCollapsed === true;
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'parse preferences failed');
+    }
+    return out;
+  }
+
+  savePreferences(pref: AppPreferences): void {
+    const data: SerializedPreferences = {
+      themeMode: pref.themeMode,
+      languageMode: pref.languageMode,
+      fontScale: pref.fontScale,
+      autoRestart: pref.autoRestart,
+      showTrafficInNotice: pref.showTrafficInNotice,
+      proxyColumns: pref.proxyColumns,
+      proxySort: pref.proxySort,
+      testUrl: pref.testUrl,
+      selectedMode: pref.selectedMode,
+      railCollapsed: pref.railCollapsed
+    };
+    this.writeTextFile(`${this.filesDir}/config/preferences.json`, JSON.stringify(data));
+  }
+
+  loadNetworkSettings(): NetworkSettings {
+    const out = new NetworkSettings();
+    const raw = this.readTextFile(`${this.filesDir}/config/network.json`);
+    if (raw.length === 0) {
+      return out;
+    }
+    try {
+      const p = JSON.parse(raw) as SerializedNetwork;
+      if (p.routeSystemTraffic !== undefined) {
+        out.routeSystemTraffic = p.routeSystemTraffic === true;
+      }
+      if (p.bypassPrivateNetwork !== undefined) {
+        out.bypassPrivateNetwork = p.bypassPrivateNetwork === true;
+      }
+      if (p.dnsHijacking !== undefined) {
+        out.dnsHijacking = p.dnsHijacking === true;
+      }
+      if (p.allowBypass !== undefined) {
+        out.allowBypass = p.allowBypass === true;
+      }
+      if (p.allowIpv6 !== undefined) {
+        out.allowIpv6 = p.allowIpv6 === true;
+      }
+      if (p.systemProxy !== undefined) {
+        out.systemProxy = p.systemProxy === true;
+      }
+      if (p.stackMode === 'mips' || p.stackMode === 'system' || p.stackMode === 'gvisor' || p.stackMode === 'mixed') {
+        out.stackMode = p.stackMode as TunStackMode;
+      }
+      if (
+        p.accessControlMode === 'acceptAll' ||
+        p.accessControlMode === 'acceptSelected' ||
+        p.accessControlMode === 'denySelected'
+      ) {
+        out.accessControlMode = p.accessControlMode as AccessControlMode;
+      }
+      if (Array.isArray(p.accessControlPackages)) {
+        const pkgs: string[] = [];
+        for (let i = 0; i < p.accessControlPackages.length; i++) {
+          const s = p.accessControlPackages[i];
+          if (typeof s === 'string' && s.trim().length > 0) {
+            pkgs.push(s.trim());
+          }
+        }
+        out.accessControlPackages = pkgs;
+      }
+      if (Array.isArray(p.customPackages)) {
+        const cp: string[] = [];
+        for (let i = 0; i < p.customPackages.length; i++) {
+          const s = p.customPackages[i];
+          if (typeof s === 'string' && s.trim().length > 0 && cp.indexOf(s.trim()) < 0) {
+            cp.push(s.trim());
+          }
+        }
+        out.customPackages = cp;
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'parse network failed');
+    }
+    return out;
+  }
+
+  saveNetworkSettings(net: NetworkSettings): void {
+    const data: SerializedNetwork = {
+      routeSystemTraffic: net.routeSystemTraffic,
+      bypassPrivateNetwork: net.bypassPrivateNetwork,
+      dnsHijacking: net.dnsHijacking,
+      allowBypass: net.allowBypass,
+      allowIpv6: net.allowIpv6,
+      systemProxy: net.systemProxy,
+      stackMode: net.stackMode,
+      accessControlMode: net.accessControlMode,
+      accessControlPackages: net.accessControlPackages,
+      customPackages: net.customPackages
+    };
+    this.writeTextFile(`${this.filesDir}/config/network.json`, JSON.stringify(data));
+  }
+
+  loadOverrideSettings(): OverrideSettings {
+    const out = new OverrideSettings();
+    const raw = this.readTextFile(`${this.filesDir}/config/override.json`);
+    if (raw.length === 0) {
+      return out;
+    }
+    try {
+      const p = JSON.parse(raw) as SerializedOverride;
+      if (p.httpPort !== undefined) { out.httpPort = p.httpPort; }
+      if (p.socksPort !== undefined) { out.socksPort = p.socksPort; }
+      if (p.mixedPort !== undefined) { out.mixedPort = p.mixedPort; }
+      if (p.redirectPort !== undefined) { out.redirectPort = p.redirectPort; }
+      if (p.tproxyPort !== undefined) { out.tproxyPort = p.tproxyPort; }
+      if (p.authentication !== undefined) { out.authentication = p.authentication; }
+      if (p.allowLan !== undefined) { out.allowLan = p.allowLan; }
+      if (p.ipv6 !== undefined) { out.ipv6 = p.ipv6; }
+      if (p.bindAddress !== undefined) { out.bindAddress = p.bindAddress; }
+      if (p.logLevel !== undefined) { out.logLevel = p.logLevel; }
+      if (p.controllerPort !== undefined && p.controllerPort > 1024 && p.controllerPort < 65535) {
+        out.controllerPort = p.controllerPort;
+      }
+      if (p.hosts !== undefined) { out.hosts = p.hosts; }
+      if (p.dnsEnable !== undefined) { out.dnsEnable = p.dnsEnable; }
+      if (p.dnsPreferH3 !== undefined) { out.dnsPreferH3 = p.dnsPreferH3; }
+      if (p.dnsListen !== undefined) { out.dnsListen = p.dnsListen; }
+      if (p.dnsIpv6 !== undefined) { out.dnsIpv6 = p.dnsIpv6; }
+      if (p.dnsUseHosts !== undefined) { out.dnsUseHosts = p.dnsUseHosts; }
+      if (p.dnsEnhancedMode !== undefined) { out.dnsEnhancedMode = p.dnsEnhancedMode; }
+      if (p.appendSystemDns !== undefined) { out.appendSystemDns = p.appendSystemDns === true; }
+      if (p.dnsNameserver !== undefined) { out.dnsNameserver = p.dnsNameserver; }
+      if (p.dnsFallback !== undefined) { out.dnsFallback = p.dnsFallback; }
+      if (p.dnsDefaultNameserver !== undefined) { out.dnsDefaultNameserver = p.dnsDefaultNameserver; }
+      if (p.fakeIpFilter !== undefined) { out.fakeIpFilter = p.fakeIpFilter; }
+      if (p.fakeIpFilterMode !== undefined) { out.fakeIpFilterMode = p.fakeIpFilterMode; }
+      if (p.dnsFallbackGeoip !== undefined) { out.dnsFallbackGeoip = p.dnsFallbackGeoip; }
+      if (p.dnsFallbackGeoipCode !== undefined) { out.dnsFallbackGeoipCode = p.dnsFallbackGeoipCode; }
+      if (p.dnsFallbackDomain !== undefined) { out.dnsFallbackDomain = p.dnsFallbackDomain; }
+      if (p.dnsFallbackIpcidr !== undefined) { out.dnsFallbackIpcidr = p.dnsFallbackIpcidr; }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'parse override failed');
+    }
+    return out;
+  }
+
+  saveOverrideSettings(ov: OverrideSettings): void {
+    const data: SerializedOverride = {
+      httpPort: ov.httpPort,
+      socksPort: ov.socksPort,
+      mixedPort: ov.mixedPort,
+      redirectPort: ov.redirectPort,
+      tproxyPort: ov.tproxyPort,
+      authentication: ov.authentication,
+      allowLan: ov.allowLan,
+      ipv6: ov.ipv6,
+      bindAddress: ov.bindAddress,
+      logLevel: ov.logLevel,
+      controllerPort: ov.controllerPort,
+      hosts: ov.hosts,
+      dnsEnable: ov.dnsEnable,
+      dnsPreferH3: ov.dnsPreferH3,
+      dnsListen: ov.dnsListen,
+      dnsIpv6: ov.dnsIpv6,
+      dnsUseHosts: ov.dnsUseHosts,
+      dnsEnhancedMode: ov.dnsEnhancedMode,
+      appendSystemDns: ov.appendSystemDns,
+      dnsNameserver: ov.dnsNameserver,
+      dnsFallback: ov.dnsFallback,
+      dnsDefaultNameserver: ov.dnsDefaultNameserver,
+      fakeIpFilter: ov.fakeIpFilter,
+      fakeIpFilterMode: ov.fakeIpFilterMode,
+      dnsFallbackGeoip: ov.dnsFallbackGeoip,
+      dnsFallbackGeoipCode: ov.dnsFallbackGeoipCode,
+      dnsFallbackDomain: ov.dnsFallbackDomain,
+      dnsFallbackIpcidr: ov.dnsFallbackIpcidr
+    };
+    this.writeTextFile(`${this.filesDir}/config/override.json`, JSON.stringify(data));
+  }
+
+  loadMetaSettings(): MetaFeatureSettings {
+    const out = new MetaFeatureSettings();
+    const raw = this.readTextFile(`${this.filesDir}/config/meta.json`);
+    if (raw.length === 0) {
+      return out;
+    }
+    try {
+      const p = JSON.parse(raw) as SerializedMeta;
+      if (p.unifiedDelay !== undefined) { out.unifiedDelay = p.unifiedDelay; }
+      if (p.geodataMode !== undefined) { out.geodataMode = p.geodataMode; }
+      if (p.tcpConcurrent !== undefined) { out.tcpConcurrent = p.tcpConcurrent; }
+      if (p.findProcessMode !== undefined) { out.findProcessMode = p.findProcessMode; }
+      if (p.snifferEnable !== undefined) { out.snifferEnable = p.snifferEnable; }
+      if (p.snifferHttpPorts !== undefined) { out.snifferHttpPorts = p.snifferHttpPorts; }
+      if (p.snifferHttpOverrideDest !== undefined) { out.snifferHttpOverrideDest = p.snifferHttpOverrideDest; }
+      if (p.snifferTlsPorts !== undefined) { out.snifferTlsPorts = p.snifferTlsPorts; }
+      if (p.snifferTlsOverrideDest !== undefined) { out.snifferTlsOverrideDest = p.snifferTlsOverrideDest; }
+      if (p.snifferQuicPorts !== undefined) { out.snifferQuicPorts = p.snifferQuicPorts; }
+      if (p.snifferQuicOverrideDest !== undefined) { out.snifferQuicOverrideDest = p.snifferQuicOverrideDest; }
+      if (p.snifferForceDnsMapping !== undefined) { out.snifferForceDnsMapping = p.snifferForceDnsMapping; }
+      if (p.snifferParsePureIp !== undefined) { out.snifferParsePureIp = p.snifferParsePureIp; }
+      if (p.snifferOverrideDest !== undefined) { out.snifferOverrideDest = p.snifferOverrideDest; }
+      if (p.snifferForceDomain !== undefined) { out.snifferForceDomain = p.snifferForceDomain; }
+      if (p.snifferSkipDomain !== undefined) { out.snifferSkipDomain = p.snifferSkipDomain; }
+      if (p.snifferSkipSrcAddress !== undefined) { out.snifferSkipSrcAddress = p.snifferSkipSrcAddress; }
+      if (p.snifferSkipDstAddress !== undefined) { out.snifferSkipDstAddress = p.snifferSkipDstAddress; }
+      if (p.geoIpUrl !== undefined) { out.geoIpUrl = p.geoIpUrl; }
+      if (p.mmdbUrl !== undefined) { out.mmdbUrl = p.mmdbUrl; }
+      if (p.geoSiteUrl !== undefined) { out.geoSiteUrl = p.geoSiteUrl; }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'parse meta failed');
+    }
+    return out;
+  }
+
+  saveMetaSettings(meta: MetaFeatureSettings): void {
+    const data: SerializedMeta = {
+      unifiedDelay: meta.unifiedDelay,
+      geodataMode: meta.geodataMode,
+      tcpConcurrent: meta.tcpConcurrent,
+      findProcessMode: meta.findProcessMode,
+      snifferEnable: meta.snifferEnable,
+      snifferHttpPorts: meta.snifferHttpPorts,
+      snifferHttpOverrideDest: meta.snifferHttpOverrideDest,
+      snifferTlsPorts: meta.snifferTlsPorts,
+      snifferTlsOverrideDest: meta.snifferTlsOverrideDest,
+      snifferQuicPorts: meta.snifferQuicPorts,
+      snifferQuicOverrideDest: meta.snifferQuicOverrideDest,
+      snifferForceDnsMapping: meta.snifferForceDnsMapping,
+      snifferParsePureIp: meta.snifferParsePureIp,
+      snifferOverrideDest: meta.snifferOverrideDest,
+      snifferForceDomain: meta.snifferForceDomain,
+      snifferSkipDomain: meta.snifferSkipDomain,
+      snifferSkipSrcAddress: meta.snifferSkipSrcAddress,
+      snifferSkipDstAddress: meta.snifferSkipDstAddress,
+      geoIpUrl: meta.geoIpUrl,
+      mmdbUrl: meta.mmdbUrl,
+      geoSiteUrl: meta.geoSiteUrl
+    };
+    this.writeTextFile(`${this.filesDir}/config/meta.json`, JSON.stringify(data));
+  }
+
+  loadProfiles(): ProfileItem[] {
+    const raw = this.readTextFile(`${this.filesDir}/config/profiles.json`);
+    if (raw.length === 0) {
+      return [];
+    }
+    try {
+      const arr = JSON.parse(raw) as SerializedProfile[];
+      if (!Array.isArray(arr)) {
+        return [];
+      }
+      const list: ProfileItem[] = [];
+      for (let i = 0; i < arr.length; i++) {
+        const it = arr[i];
+        if (!it.id || !it.name || !it.filePath) {
+          continue;
+        }
+        list.push({
+          id: it.id,
+          name: it.name,
+          type: it.type === 'file' ? 'file' : 'url',
+          url: it.url ?? '',
+          filePath: it.filePath,
+          updatedAt: it.updatedAt ?? Date.now(),
+          updateIntervalMin: it.updateIntervalMin ?? 0,
+          upload: it.upload ?? 0,
+          download: it.download ?? 0,
+          total: it.total ?? 0,
+          expire: it.expire ?? 0,
+          active: it.active === true
+        });
+      }
+      return list;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  saveProfiles(profiles: ProfileItem[]): void {
+    this.writeTextFile(`${this.filesDir}/config/profiles.json`, JSON.stringify(profiles));
+  }
+
+  getActiveProfile(profiles: ProfileItem[]): ProfileItem | null {
+    for (let i = 0; i < profiles.length; i++) {
+      if (profiles[i].active) {
+        return profiles[i];
+      }
+    }
+    return null;
+  }
+
+  readProfileYaml(filePath: string): string {
+    return this.readTextFile(filePath);
+  }
+
+  writeProfileYaml(filePath: string, content: string): void {
+    this.writeTextFile(filePath, content);
+  }
+
+  deleteProfileYaml(filePath: string): void {
+    try {
+      if (fs.accessSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  loadVpnState(): RuntimeVpnState {
+    const empty: RuntimeVpnState = {
+      running: false,
+      controllerHost: '127.0.0.1',
+      controllerPort: DEFAULT_CONTROLLER_PORT,
+      secret: '',
+      startedAt: 0,
+      activeProfileId: '',
+      activeProfileName: '',
+      mode: 'rule',
+      error: ''
+    };
+    const raw = this.readTextFile(`${this.filesDir}/config/vpn_state.json`);
+    if (raw.length === 0) {
+      return empty;
+    }
+    try {
+      const p = JSON.parse(raw) as SerializedVpnState;
+      const modeVal: TunnelMode =
+        p.mode === 'global' ? 'global' : (p.mode === 'direct' ? 'direct' : 'rule');
+      return {
+        running: p.running === true,
+        controllerHost: p.controllerHost ?? '127.0.0.1',
+        controllerPort: p.controllerPort ?? DEFAULT_CONTROLLER_PORT,
+        secret: p.secret ?? '',
+        startedAt: p.startedAt ?? 0,
+        activeProfileId: p.activeProfileId ?? '',
+        activeProfileName: p.activeProfileName ?? '',
+        mode: modeVal,
+        error: p.error ?? ''
+      };
+    } catch (e) {
+      return empty;
+    }
+  }
+
+  saveVpnState(state: RuntimeVpnState): void {
+    this.writeTextFile(`${this.filesDir}/config/vpn_state.json`, JSON.stringify(state));
+  }
+}
+
+export const storageService = new StorageService();

@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Clash Meta entry module",
+  "main": "",
+  "author": "ClashMetaHarmony",
+  "license": "GPL-3.0",
+  "dependencies": {
+    "libclash_napi.so": "file:./src/main/cpp/types/libclash_napi"
+  }
+}

@@ -1,0 +1,392 @@
+import { Want } from '@kit.AbilityKit';
+import { connection, VpnExtensionAbility, vpnExtension } from '@kit.NetworkKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import clashNative from 'libclash_napi.so';
+import {
+  APP_BUNDLE_NAME,
+  APP_VERSION_NAME,
+  BYPASS_PRIVATE_ROUTES_V4,
+  BYPASS_PRIVATE_ROUTES_V6,
+  DEFAULT_CONTROLLER_PORT,
+  NetworkSettings,
+  RuntimeVpnState
+} from '../model/Types';
+import { ensureGeoAssets, getClashHomeDir } from '../services/GeoAssetService';
+import { storageService } from '../services/StorageService';
+
+const DOMAIN = 0x0000;
+const TAG = 'ClashVpnExt';
+
+const TUN_GATEWAY_V4 = '172.19.0.1';
+const TUN_PREFIX_V4 = 30;
+const TUN_DNS_V4 = '172.19.0.2';
+
+const TUN_GATEWAY_V6 = 'fdfe:dcba:9876::1';
+const TUN_PREFIX_V6 = 126;
+const TUN_DNS_V6 = 'fdfe:dcba:9876::2';
+
+const TUN_MTU = 1500;
+
+interface CoreStartPayload {
+  configPath: string;
+  overrideJson: string;
+  metaJson: string;
+  tunFd: number;
+  tunStack: string;
+  gateway: string;
+  portal: string;
+  dns: string;
+  mtu: number;
+  controllerAddr: string;
+  secret: string;
+  dnsHijack: boolean;
+  mode: string;
+}
+
+function generateSecret(): string {
+  const chars = '0123456789abcdef';
+  let out = '';
+  for (let i = 0; i < 24; i++) {
+    out += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return out;
+}
+
+interface ErrorLike {
+  code?: number;
+  message?: string;
+}
+
+function formatVpnError(err: Object): string {
+  const e = err as ErrorLike;
+  if (e.code !== undefined && e.message !== undefined && e.message.length > 0) {
+    return `[${e.code}] ${e.message}`;
+  }
+  if (e.code !== undefined) {
+    return `[${e.code}]`;
+  }
+  if (err instanceof Error && err.message.length > 0) {
+    return err.message;
+  }
+  return JSON.stringify(err);
+}
+
+export default class ClashVpnExtAbility extends VpnExtensionAbility {
+  private vpnConn: vpnExtension.VpnConnection | null = null;
+  private netConn: connection.NetConnection | null = null;
+  private isTearingDown: boolean = false;
+
+  onCreate(want: Want): void {
+    hilog.info(DOMAIN, TAG, 'ClashVpnExtAbility onCreate');
+    this.startTunnelPipeline().catch((err: Object) => {
+      const msg = formatVpnError(err);
+      hilog.error(DOMAIN, TAG, 'startTunnelPipeline error: %{public}s', msg);
+      this.writeErrorState(msg);
+    });
+  }
+
+  onDestroy(): void {
+    hilog.info(DOMAIN, TAG, 'ClashVpnExtAbility onDestroy');
+    this.teardown();
+  }
+
+  private writeErrorState(errorMsg: string): void {
+    const prev = storageService.loadVpnState();
+    const state: RuntimeVpnState = {
+      running: false,
+      controllerHost: prev.controllerHost,
+      controllerPort: prev.controllerPort,
+      secret: '',
+      startedAt: 0,
+      activeProfileId: prev.activeProfileId,
+      activeProfileName: prev.activeProfileName,
+      mode: prev.mode,
+      error: errorMsg
+    };
+    storageService.saveVpnState(state);
+  }
+
+  private async startTunnelPipeline(): Promise<void> {
+    storageService.init(this.context);
+    await ensureGeoAssets(this.context);
+
+    const profiles = storageService.loadProfiles();
+    const activeProfile = storageService.getActiveProfile(profiles);
+    if (activeProfile === null) {
+      this.writeErrorState('No active profile selected');
+      return;
+    }
+
+    const netCfg = storageService.loadNetworkSettings();
+    const overrideCfg = storageService.loadOverrideSettings();
+    const metaCfg = storageService.loadMetaSettings();
+    const prefs = storageService.loadPreferences();
+
+    const clashHome = getClashHomeDir(this.context);
+    clashNative.initCore(clashHome, APP_VERSION_NAME);
+
+    this.vpnConn = vpnExtension.createVpnConnection(this.context);
+    try {
+      await this.vpnConn.protectProcessNet();
+      hilog.info(DOMAIN, TAG, 'protectProcessNet enabled');
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'protectProcessNet skipped: %{public}s', JSON.stringify(err));
+    }
+
+    this.registerNetworkObserver();
+
+    let tunFd = -1;
+    if (netCfg.routeSystemTraffic) {
+      const vpnConfig = this.buildVpnConfig(netCfg);
+      try {
+        tunFd = await this.vpnConn.create(vpnConfig);
+        hilog.info(DOMAIN, TAG, 'VPN TUN established fd=%{public}d', tunFd);
+      } catch (createErr) {
+        const msg = formatVpnError(createErr as Object);
+        hilog.error(DOMAIN, TAG, 'vpnConn.create failed: %{public}s', msg);
+        throw new Error(msg);
+      }
+    }
+
+    const ctrlPort = overrideCfg.controllerPort > 1024 ? overrideCfg.controllerPort : DEFAULT_CONTROLLER_PORT;
+    const secret = generateSecret();
+
+    const gatewayStr = netCfg.allowIpv6
+      ? `${TUN_GATEWAY_V4}/${TUN_PREFIX_V4},${TUN_GATEWAY_V6}/${TUN_PREFIX_V6}`
+      : `${TUN_GATEWAY_V4}/${TUN_PREFIX_V4}`;
+    const portalStr = netCfg.allowIpv6 ? `${TUN_DNS_V4},${TUN_DNS_V6}` : TUN_DNS_V4;
+    const dnsStr = netCfg.dnsHijacking
+      ? (netCfg.allowIpv6 ? '0.0.0.0,::' : '0.0.0.0')
+      : portalStr;
+
+    const payload: CoreStartPayload = {
+      configPath: activeProfile.filePath,
+      overrideJson: JSON.stringify(overrideCfg),
+      metaJson: JSON.stringify(metaCfg),
+      tunFd: tunFd,
+      tunStack: netCfg.stackMode,
+      gateway: gatewayStr,
+      portal: portalStr,
+      dns: dnsStr,
+      mtu: TUN_MTU,
+      controllerAddr: `127.0.0.1:${ctrlPort}`,
+      secret: secret,
+      dnsHijack: netCfg.dnsHijacking,
+      mode: prefs.selectedMode
+    };
+
+    const startErr = clashNative.startCore(JSON.stringify(payload));
+    if (startErr.length > 0) {
+      hilog.error(DOMAIN, TAG, 'ClashStart failed: %{public}s', startErr);
+      this.writeErrorState(startErr);
+      if (this.vpnConn !== null) {
+        this.vpnConn.destroy().catch(() => {});
+        this.vpnConn = null;
+      }
+      return;
+    }
+
+    const state: RuntimeVpnState = {
+      running: true,
+      controllerHost: '127.0.0.1',
+      controllerPort: ctrlPort,
+      secret: secret,
+      startedAt: Date.now(),
+      activeProfileId: activeProfile.id,
+      activeProfileName: activeProfile.name,
+      mode: prefs.selectedMode,
+      error: ''
+    };
+    storageService.saveVpnState(state);
+    hilog.info(DOMAIN, TAG, 'Clash NEXT VPN tunnel active on port %{public}d', ctrlPort);
+  }
+
+  private buildVpnConfig(netCfg: NetworkSettings): vpnExtension.VpnConfig {
+    const addresses: Array<connection.LinkAddress> = [
+      {
+        address: { address: TUN_GATEWAY_V4, family: 1 },
+        prefixLength: TUN_PREFIX_V4
+      }
+    ];
+    const dnsAddresses: Array<string> = [TUN_DNS_V4];
+    const routes: Array<connection.RouteInfo> = [];
+
+    if (netCfg.allowIpv6) {
+      addresses.push({
+        address: { address: TUN_GATEWAY_V6, family: 2 },
+        prefixLength: TUN_PREFIX_V6
+      });
+      dnsAddresses.push(TUN_DNS_V6);
+    }
+
+    if (netCfg.bypassPrivateNetwork) {
+      for (let i = 0; i < BYPASS_PRIVATE_ROUTES_V4.length; i++) {
+        const pair = BYPASS_PRIVATE_ROUTES_V4[i];
+        routes.push({
+          interface: 'vpn-tun',
+          destination: {
+            address: { address: pair[0], family: 1 },
+            prefixLength: pair[1]
+          },
+          gateway: { address: TUN_GATEWAY_V4, family: 1 },
+          hasGateway: false,
+          isDefaultRoute: false
+        });
+      }
+      routes.push({
+        interface: 'vpn-tun',
+        destination: {
+          address: { address: TUN_DNS_V4, family: 1 },
+          prefixLength: 32
+        },
+        gateway: { address: TUN_GATEWAY_V4, family: 1 },
+        hasGateway: false,
+        isDefaultRoute: false
+      });
+
+      if (netCfg.allowIpv6) {
+        for (let i = 0; i < BYPASS_PRIVATE_ROUTES_V6.length; i++) {
+          const pair6 = BYPASS_PRIVATE_ROUTES_V6[i];
+          routes.push({
+            interface: 'vpn-tun',
+            destination: {
+              address: { address: pair6[0], family: 2 },
+              prefixLength: pair6[1]
+            },
+            gateway: { address: TUN_GATEWAY_V6, family: 2 },
+            hasGateway: false,
+            isDefaultRoute: false
+          });
+        }
+        routes.push({
+          interface: 'vpn-tun',
+          destination: {
+            address: { address: TUN_DNS_V6, family: 2 },
+            prefixLength: 128
+          },
+          gateway: { address: TUN_GATEWAY_V6, family: 2 },
+          hasGateway: false,
+          isDefaultRoute: false
+        });
+      }
+    } else {
+      routes.push({
+        interface: 'vpn-tun',
+        destination: {
+          address: { address: '0.0.0.0', family: 1 },
+          prefixLength: 0
+        },
+        gateway: { address: TUN_GATEWAY_V4, family: 1 },
+        hasGateway: false,
+        isDefaultRoute: true
+      });
+      if (netCfg.allowIpv6) {
+        routes.push({
+          interface: 'vpn-tun',
+          destination: {
+            address: { address: '::', family: 2 },
+            prefixLength: 0
+          },
+          gateway: { address: TUN_GATEWAY_V6, family: 2 },
+          hasGateway: false,
+          isDefaultRoute: true
+        });
+      }
+    }
+
+    const cfg: vpnExtension.VpnConfig = {
+      addresses: addresses,
+      routes: routes,
+      dnsAddresses: dnsAddresses,
+      mtu: TUN_MTU,
+      isIPv4Accepted: true,
+      isIPv6Accepted: netCfg.allowIpv6,
+      isInternal: false,
+      isBlocking: false
+    };
+
+    if (netCfg.accessControlMode === 'acceptSelected') {
+      const allowed: Array<string> = [];
+      for (let i = 0; i < netCfg.accessControlPackages.length; i++) {
+        const pkg = netCfg.accessControlPackages[i].trim();
+        if (pkg.length > 0 && pkg !== APP_BUNDLE_NAME) {
+          allowed.push(pkg);
+        }
+      }
+      if (allowed.length > 0) {
+        cfg.trustedApplications = allowed;
+      } else {
+        cfg.blockedApplications = [APP_BUNDLE_NAME];
+      }
+    } else if (netCfg.accessControlMode === 'denySelected') {
+      const blocked: Array<string> = [APP_BUNDLE_NAME];
+      for (let i = 0; i < netCfg.accessControlPackages.length; i++) {
+        const pkg = netCfg.accessControlPackages[i].trim();
+        if (pkg.length > 0 && blocked.indexOf(pkg) < 0) {
+          blocked.push(pkg);
+        }
+      }
+      cfg.blockedApplications = blocked;
+    } else {
+      cfg.blockedApplications = [APP_BUNDLE_NAME];
+    }
+
+    return cfg;
+  }
+
+  private registerNetworkObserver(): void {
+    try {
+      const nc = connection.createNetConnection();
+      nc.on('netAvailable', () => {
+        clashNative.refreshPhysicalNetwork();
+      });
+      nc.on('netCapabilitiesChange', () => {
+        clashNative.refreshPhysicalNetwork();
+      });
+      nc.register(() => {});
+      this.netConn = nc;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'registerNetworkObserver failed: %{public}s', JSON.stringify(err));
+    }
+  }
+
+  private teardown(): void {
+    if (this.isTearingDown) {
+      return;
+    }
+    this.isTearingDown = true;
+
+    try {
+      clashNative.stopCore();
+    } catch (e) {
+      // ignore
+    }
+
+    if (this.vpnConn !== null) {
+      this.vpnConn.destroy().catch(() => {});
+      this.vpnConn = null;
+    }
+
+    if (this.netConn !== null) {
+      try {
+        this.netConn.unregister(() => {});
+      } catch (e) {
+        // ignore
+      }
+      this.netConn = null;
+    }
+
+    const prev = storageService.loadVpnState();
+    storageService.saveVpnState({
+      running: false,
+      controllerHost: prev.controllerHost,
+      controllerPort: prev.controllerPort,
+      secret: '',
+      startedAt: 0,
+      activeProfileId: prev.activeProfileId,
+      activeProfileName: prev.activeProfileName,
+      mode: prev.mode,
+      error: ''
+    });
+  }
+}

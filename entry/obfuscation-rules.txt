@@ -1,0 +1,2 @@
+# ClashMeta obfuscation rules
+-disable-obfuscation
