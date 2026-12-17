@@ -15,7 +15,7 @@ export type ProxySortMode = 'default' | 'title' | 'delay';
 export type LogLevelFilter = 'all' | 'info' | 'warning' | 'error' | 'debug';
 
 export const APP_BUNDLE_NAME: string = 'com.hmcm.clashmeta';
-export const APP_VERSION_NAME: string = '1.0.0';
+export const APP_VERSION_NAME: string = '1.0.1';
 export const MIHOMO_CORE_VERSION: string = 'mihomo v1.19.35 (af0c8cd6)';
 export const DEFAULT_CONTROLLER_PORT: number = 19090;
 export const DEFAULT_TEST_URL: string = 'https://www.gstatic.com/generate_204';
@@ -122,10 +122,16 @@ export interface ThemePalette {
   bgElevated: string;
   bgInput: string;
   bgChip: string;
+  bgChipHover: string;
   bgChipActive: string;
+  bgChipActiveHover: string;
+  bgHover: string;
   bgPressed: string;
+  bgAccentHover: string;
   bgAccentPressed: string;
+  bgDangerHover: string;
   bgDangerPressed: string;
+  bgDangerSoftHover: string;
   bgDangerSoftPressed: string;
   bgOverlay: string;
   bgSuccessSoft: string;
@@ -141,6 +147,7 @@ export interface ThemePalette {
   warning: string;
   danger: string;
   border: string;
+  borderHover: string;
   borderActive: string;
   divider: string;
   heroStart: string;
@@ -157,10 +164,16 @@ export const LIGHT_PALETTE: ThemePalette = {
   bgElevated: '#F8FAFC',
   bgInput: '#EEF1F6',
   bgChip: '#EEF2F7',
+  bgChipHover: '#E2E8F0',
   bgChipActive: '#E5EEFF',
+  bgChipActiveHover: '#DCE8FF',
+  bgHover: '#F1F5F9',
   bgPressed: '#D5DCE8',
+  bgAccentHover: '#1E54D4',
   bgAccentPressed: '#1D4ED8',
+  bgDangerHover: '#C81E1E',
   bgDangerPressed: '#B91C1C',
+  bgDangerSoftHover: '#FEE2E2',
   bgDangerSoftPressed: '#FECACA',
   bgOverlay: 'rgba(15, 23, 42, 0.35)',
   bgSuccessSoft: '#E6F9F0',
@@ -176,6 +189,7 @@ export const LIGHT_PALETTE: ThemePalette = {
   warning: '#D97706',
   danger: '#DC2626',
   border: '#E2E8F0',
+  borderHover: '#CBD5E1',
   borderActive: '#93C5FD',
   divider: '#EDF2F7',
   heroStart: '#1D4ED8',
@@ -192,10 +206,16 @@ export const DARK_PALETTE: ThemePalette = {
   bgElevated: '#1C222B',
   bgInput: '#212733',
   bgChip: '#212834',
+  bgChipHover: '#2B3342',
   bgChipActive: '#1A3058',
+  bgChipActiveHover: '#203B6B',
+  bgHover: '#1F2633',
   bgPressed: '#343D4F',
+  bgAccentHover: '#2F70E4',
   bgAccentPressed: '#2563EB',
+  bgDangerHover: '#E03B3B',
   bgDangerPressed: '#DC2626',
+  bgDangerSoftHover: '#38161A',
   bgDangerSoftPressed: '#4C1D22',
   bgOverlay: 'rgba(0, 0, 0, 0.65)',
   bgSuccessSoft: '#0F2E24',
@@ -211,6 +231,7 @@ export const DARK_PALETTE: ThemePalette = {
   warning: '#FBBF24',
   danger: '#F87171',
   border: '#262E3B',
+  borderHover: '#384357',
   borderActive: '#3B82F6',
   divider: '#212834',
   heroStart: '#1E40AF',
@@ -314,6 +335,7 @@ export interface RuntimeVpnState {
   activeProfileName: string;
   mode: TunnelMode;
   error: string;
+  desiredRunning?: boolean;
 }
 
 export class AppPreferences {
@@ -327,6 +349,9 @@ export class AppPreferences {
   testUrl: string = DEFAULT_TEST_URL;
   selectedMode: TunnelMode = 'rule';
   railCollapsed: boolean = false;
+  logsPaused: boolean = false;
+  noticeTitle: string = 'Clash NEXT 已连接';
+  autoCheckUpdate: boolean = true;
 
   clone(): AppPreferences {
     const c = new AppPreferences();
@@ -340,6 +365,9 @@ export class AppPreferences {
     c.testUrl = this.testUrl;
     c.selectedMode = this.selectedMode;
     c.railCollapsed = this.railCollapsed;
+    c.logsPaused = this.logsPaused;
+    c.noticeTitle = this.noticeTitle;
+    c.autoCheckUpdate = this.autoCheckUpdate;
     return c;
   }
 }
@@ -733,9 +761,26 @@ export interface AppLocaleStrings {
   vpnErrInvalidParam: string;
   vpnErrCoreConfig: string;
   vpnErrTimeout: string;
+  vpnErrAppNetworkBlocked: string;
+  vpnErrNoNetwork: string;
+  vpnErrServiceUnavail: string;
   vpnErrUnknown: string;
   vpnErrDetailLabel: string;
   gotItBtn: string;
+  autoCheckUpdateTitle: string;
+  autoCheckUpdateSub: string;
+  clickToCheckUpdate: string;
+  checkingUpdate: string;
+  newVersionFoundLabel: string;
+  updateAvailableTitle: string;
+  updateCurrentVersionLabel: string;
+  updateLatestVersionLabel: string;
+  updateReleaseNotesLabel: string;
+  updateNoNotes: string;
+  updateGoDownload: string;
+  updateLater: string;
+  updateAlreadyLatest: string;
+  updateCheckFailed: string;
 }
 
 export const ZH_STRINGS: AppLocaleStrings = {
@@ -977,10 +1022,27 @@ export const ZH_STRINGS: AppLocaleStrings = {
   vpnErrDenied: '未获得系统 VPN 连接授权，请在系统弹出的 VPN 授权确认框中点击“允许”后再试。',
   vpnErrInvalidParam: 'VPN 网络配置参数无效，请检查“设置 → 网络与 VPN”中的分应用包名或路由设置。',
   vpnErrCoreConfig: '配置文件校验或内核启动失败，请检查当前激活的配置文件是否存在语法错误或端口冲突。',
-  vpnErrTimeout: '代理启动超时。可能是系统中已有其他 VPN 正在运行，或未通过系统 VPN 授权弹窗，请关闭其他 VPN 后重试。',
+  vpnErrTimeout: 'VPN 后台服务启动超时，未收到内核就绪响应。请检查系统 VPN 授权状态及应用联网权限后重试。',
+  vpnErrAppNetworkBlocked: '应用联网权限已被系统限制，无法与本地代理内核通信。请前往系统「设置 → 应用与服务 → Clash NEXT → 流量使用/联网权限」开启 WLAN 与移动数据后重试。',
+  vpnErrNoNetwork: '当前设备未连接网络（WLAN 与移动数据均不可用），无法启动代理。请恢复网络连接后重试。',
+  vpnErrServiceUnavail: '无法连接鸿蒙系统 VPN 服务（2200002），请稍后重试或重启应用。',
   vpnErrUnknown: 'VPN 服务启动失败，请查看下方错误详情后重试。',
   vpnErrDetailLabel: '错误详情',
-  gotItBtn: '我知道了'
+  gotItBtn: '我知道了',
+  autoCheckUpdateTitle: '自动检查更新',
+  autoCheckUpdateSub: '启动应用时静默检查新版本并以红点提示',
+  clickToCheckUpdate: '点击检查更新',
+  checkingUpdate: '正在检查更新...',
+  newVersionFoundLabel: '发现新版本',
+  updateAvailableTitle: '发现新版本',
+  updateCurrentVersionLabel: '当前版本',
+  updateLatestVersionLabel: '最新版本',
+  updateReleaseNotesLabel: '更新说明',
+  updateNoNotes: '暂无详细更新日志，可前往发布页查看完整说明。',
+  updateGoDownload: '前往 GitHub 下载',
+  updateLater: '稍后再说',
+  updateAlreadyLatest: '当前已是最新版本',
+  updateCheckFailed: '检查更新失败，请检查网络连接'
 };
 
 export const EN_STRINGS: AppLocaleStrings = {
@@ -1222,10 +1284,27 @@ export const EN_STRINGS: AppLocaleStrings = {
   vpnErrDenied: 'System VPN authorization was denied. Please tap Allow on the system VPN prompt and try again.',
   vpnErrInvalidParam: 'Invalid VPN configuration parameters. Please check your Network & VPN settings.',
   vpnErrCoreConfig: 'Profile validation or mihomo core failed to start. Please inspect the active profile YAML or port conflicts.',
-  vpnErrTimeout: 'VPN startup timed out. Another VPN may be active or the system VPN dialog was dismissed. Please close other VPNs and retry.',
+  vpnErrTimeout: 'VPN service startup timed out waiting for the core to become ready. Please check VPN authorization and app network permissions, then retry.',
+  vpnErrAppNetworkBlocked: 'App network access is restricted by the system, preventing communication with the local proxy core. Please allow WLAN & cellular data for Clash NEXT in system settings and try again.',
+  vpnErrNoNetwork: 'Device is offline (no active WLAN or cellular connection). Please reconnect to a network and try again.',
+  vpnErrServiceUnavail: 'Unable to connect to the HarmonyOS VPN system service (2200002). Please retry or restart the app.',
   vpnErrUnknown: 'Failed to start VPN service. See technical details below.',
   vpnErrDetailLabel: 'Technical Details',
-  gotItBtn: 'OK'
+  gotItBtn: 'OK',
+  autoCheckUpdateTitle: 'Auto Check Updates',
+  autoCheckUpdateSub: 'Silently check for updates on startup with a red dot badge',
+  clickToCheckUpdate: 'Click to check updates',
+  checkingUpdate: 'Checking for updates...',
+  newVersionFoundLabel: 'New version',
+  updateAvailableTitle: 'New Version Available',
+  updateCurrentVersionLabel: 'Current Version',
+  updateLatestVersionLabel: 'Latest Version',
+  updateReleaseNotesLabel: 'Release Notes',
+  updateNoNotes: 'No release notes provided. Open Releases to see full details.',
+  updateGoDownload: 'Open GitHub Releases',
+  updateLater: 'Later',
+  updateAlreadyLatest: 'Already on the latest version',
+  updateCheckFailed: 'Update check failed. Please check your network.'
 };
 
 export function formatBytes(bytes: number): string {

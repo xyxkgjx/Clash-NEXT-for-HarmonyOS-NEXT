@@ -52,10 +52,13 @@ export struct ProxiesView {
   @State private searchQuery: string = '';
   @State private showSortMenu: boolean = false;
   @State private contentWidthVp: number = 0;
+  @State private contentHeightVp: number = 0;
   @State private pressedKey: string = '';
+  @State private hoveredKey: string = '';
 
   private touchStartX: number = 0;
   private touchStartY: number = 0;
+  private hoverStack: string[] = [];
   private groupListScroller: Scroller = new Scroller();
   private pillScroller: Scroller = new Scroller();
   private isProgrammaticScroll: boolean = false;
@@ -82,8 +85,56 @@ export struct ProxiesView {
     }
   }
 
+  private handleHover(key: string, isHover: boolean): void {
+    const next: string[] = [];
+    for (let i = 0; i < this.hoverStack.length; i++) {
+      if (this.hoverStack[i] !== key) {
+        next.push(this.hoverStack[i]);
+      }
+    }
+    if (isHover) {
+      next.push(key);
+    }
+    this.hoverStack = next;
+    this.hoveredKey = next.length > 0 ? next[next.length - 1] : '';
+  }
+
+  private clearHover(): void {
+    if (this.hoverStack.length > 0 || this.hoveredKey.length > 0) {
+      this.hoverStack = [];
+      this.hoveredKey = '';
+    }
+  }
+
+  private resolveBg(
+    key: string,
+    normalBg: ResourceColor,
+    hoverBg: ResourceColor,
+    pressedBg: ResourceColor
+  ): ResourceColor {
+    if (this.pressedKey === key) {
+      return pressedBg;
+    }
+    if (this.hoveredKey === key) {
+      return hoverBg;
+    }
+    return normalBg;
+  }
+
+  private isCompactHeight(): boolean {
+    return this.contentHeightVp > 0 && this.contentHeightVp < 380;
+  }
+
   private sz(base: number): number {
     return Math.round(base * this.fontScale);
+  }
+
+  private getNodeCardHeight(): number {
+    return Math.round(64 * Math.max(1.0, this.fontScale));
+  }
+
+  private getGroupPillHeight(): number {
+    return Math.round((this.isCompactHeight() ? 40 : 50) * Math.max(1.0, this.fontScale));
   }
 
   private getCurrentGroup(): ProxyGroup | null {
@@ -269,15 +320,23 @@ export struct ProxiesView {
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
         .backgroundColor(
-          this.pressedKey === `sort_${m}`
-            ? this.palette.bgPressed
-            : (this.sortMode === m ? this.palette.bgChipActive : Color.Transparent)
+          this.resolveBg(
+            `sort_${m}`,
+            this.sortMode === m ? this.palette.bgChipActive : Color.Transparent,
+            this.sortMode === m ? this.palette.bgChipActiveHover : this.palette.bgHover,
+            this.palette.bgPressed
+          )
         )
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover(`sort_${m}`, isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch(`sort_${m}`, ev);
         })
         .onClick(() => {
           this.showSortMenu = false;
+          this.clearHover();
           this.onChangeSortMode(m as ProxySortMode);
         })
       }, (m: string) => m)
@@ -290,7 +349,7 @@ export struct ProxiesView {
 
   @Builder
   buildTopHeader() {
-    Column({ space: 10 }) {
+    Column({ space: this.isCompactHeight() ? 6 : 10 }) {
       Row({ space: 10 }) {
         Row({ space: 4 }) {
           Row() {
@@ -302,10 +361,17 @@ export struct ProxiesView {
           .padding({ left: 14, right: 14, top: 7, bottom: 7 })
           .borderRadius(10)
           .backgroundColor(
-            this.pressedKey === 'tab_nodes'
-              ? this.palette.bgPressed
-              : (this.subTab === 'nodes' ? this.palette.bgCard : Color.Transparent)
+            this.resolveBg(
+              'tab_nodes',
+              this.subTab === 'nodes' ? this.palette.bgCard : Color.Transparent,
+              this.palette.bgHover,
+              this.palette.bgPressed
+            )
           )
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('tab_nodes', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('tab_nodes', ev);
           })
@@ -322,10 +388,17 @@ export struct ProxiesView {
           .padding({ left: 14, right: 14, top: 7, bottom: 7 })
           .borderRadius(10)
           .backgroundColor(
-            this.pressedKey === 'tab_providers'
-              ? this.palette.bgPressed
-              : (this.subTab === 'providers' ? this.palette.bgCard : Color.Transparent)
+            this.resolveBg(
+              'tab_providers',
+              this.subTab === 'providers' ? this.palette.bgCard : Color.Transparent,
+              this.palette.bgHover,
+              this.palette.bgPressed
+            )
           )
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('tab_providers', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('tab_providers', ev);
           })
@@ -349,8 +422,12 @@ export struct ProxiesView {
           .height(36)
           .justifyContent(FlexAlign.Center)
           .borderRadius(10)
-          .backgroundColor(this.pressedKey === 'btn_sort' ? this.palette.bgPressed : this.palette.bgCard)
-          .border({ width: 1, color: this.palette.border })
+          .backgroundColor(this.resolveBg('btn_sort', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed))
+          .border({ width: 1, color: this.hoveredKey === 'btn_sort' ? this.palette.borderHover : this.palette.border })
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('btn_sort', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('btn_sort', ev);
           })
@@ -364,6 +441,7 @@ export struct ProxiesView {
             borderRadius: 14,
             onDisappear: () => {
               this.showSortMenu = false;
+              this.clearHover();
             }
           })
 
@@ -383,9 +461,15 @@ export struct ProxiesView {
           }
           .height(36)
           .borderRadius(10)
-          .backgroundColor(this.pressedKey === 'btn_test_delay' ? this.palette.bgAccentPressed : this.palette.accent)
+          .backgroundColor(this.resolveBg('btn_test_delay', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
           .stateEffect(false)
           .enabled(!this.isTesting)
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            if (!this.isTesting) {
+              this.handleHover('btn_test_delay', isHover);
+            }
+          })
           .onTouch((ev: TouchEvent) => {
             if (!this.isTesting) {
               this.handleTouch('btn_test_delay', ev);
@@ -407,8 +491,14 @@ export struct ProxiesView {
           }
           .height(36)
           .borderRadius(10)
-          .backgroundColor(this.pressedKey === 'btn_update_all_prov' ? this.palette.bgAccentPressed : this.palette.accent)
+          .backgroundColor(
+            this.resolveBg('btn_update_all_prov', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed)
+          )
           .stateEffect(false)
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('btn_update_all_prov', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('btn_update_all_prov', ev);
           })
@@ -421,7 +511,7 @@ export struct ProxiesView {
 
       if (this.subTab === 'nodes' && this.isRunning && this.groups.length > 0) {
         TextInput({ placeholder: this.strings.searchProxyPlaceholder, text: this.searchQuery })
-          .height(40)
+          .height(this.isCompactHeight() ? 32 : 40)
           .fontSize(this.sz(14))
           .fontColor(this.palette.textPrimary)
           .placeholderColor(this.palette.textMuted)
@@ -435,7 +525,12 @@ export struct ProxiesView {
       }
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+    .padding({
+      left: 16,
+      right: 16,
+      top: this.isCompactHeight() ? 6 : 12,
+      bottom: this.isCompactHeight() ? 4 : 8
+    })
   }
 
   @Builder
@@ -454,6 +549,9 @@ export struct ProxiesView {
                 .fontSize(this.sz(10.5))
                 .fontColor(this.activeGroupIndex === index ? this.palette.accent : this.palette.textMuted)
             }
+            .height(Math.round(20 * Math.max(1.0, this.fontScale)))
+            .alignItems(VerticalAlign.Center)
+
             Text(grp.now.length > 0 ? grp.now : '-')
               .fontSize(this.sz(11))
               .fontColor(this.palette.textMuted)
@@ -462,21 +560,33 @@ export struct ProxiesView {
               .constraintSize({ maxWidth: 140 })
           }
           .alignItems(HorizontalAlign.Start)
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .justifyContent(FlexAlign.Center)
+          .height(this.getGroupPillHeight())
+          .padding({ left: 14, right: 14 })
           .borderRadius(14)
           .backgroundColor(
-            this.pressedKey === `grp_pill_${index}`
-              ? this.palette.bgPressed
-              : (this.activeGroupIndex === index ? this.palette.bgChipActive : this.palette.bgCard)
+            this.resolveBg(
+              `grp_pill_${index}`,
+              this.activeGroupIndex === index ? this.palette.bgChipActive : this.palette.bgCard,
+              this.activeGroupIndex === index ? this.palette.bgChipActiveHover : this.palette.bgHover,
+              this.palette.bgPressed
+            )
           )
           .border({
             width: this.activeGroupIndex === index ? 1.5 : 1,
-            color: this.activeGroupIndex === index ? this.palette.borderActive : this.palette.border
+            color: this.activeGroupIndex === index
+              ? this.palette.borderActive
+              : (this.hoveredKey === `grp_pill_${index}` ? this.palette.borderHover : this.palette.border)
+          })
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover(`grp_pill_${index}`, isHover);
           })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch(`grp_pill_${index}`, ev);
           })
           .onClick(() => {
+            this.clearHover();
             this.jumpToGroup(index);
           })
         }
@@ -485,7 +595,7 @@ export struct ProxiesView {
     .listDirection(Axis.Horizontal)
     .scrollBar(BarState.Off)
     .width('100%')
-    .height(58)
+    .height(this.getGroupPillHeight() + 8)
     .padding({ left: 16, right: 16, top: 2, bottom: 6 })
   }
 
@@ -526,7 +636,13 @@ export struct ProxiesView {
       }
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
       .borderRadius(10)
-      .backgroundColor(this.pressedKey === `grp_test_${origIndex}` ? this.palette.bgPressed : this.palette.bgChipActive)
+      .backgroundColor(
+        this.resolveBg(`grp_test_${origIndex}`, this.palette.bgChipActive, this.palette.bgChipActiveHover, this.palette.bgPressed)
+      )
+      .hoverEffect(HoverEffect.None)
+      .onHover((isHover: boolean) => {
+        this.handleHover(`grp_test_${origIndex}`, isHover);
+      })
       .onTouch((ev: TouchEvent) => {
         this.handleTouch(`grp_test_${origIndex}`, ev);
       })
@@ -543,27 +659,41 @@ export struct ProxiesView {
   @Builder
   buildNodesContent() {
     if (!this.isRunning) {
-      Column({ space: 12 }) {
-        Text('🌐')
-          .fontSize(38)
-        Text(this.strings.startVpnToManageProxies)
-          .fontSize(this.sz(14.5))
-          .fontColor(this.palette.textMuted)
-          .textAlign(TextAlign.Center)
-          .padding({ left: 24, right: 24 })
+      Scroll() {
+        Column({ space: 12 }) {
+          Text('🌐')
+            .fontSize(38)
+          Text(this.strings.startVpnToManageProxies)
+            .fontSize(this.sz(14.5))
+            .fontColor(this.palette.textMuted)
+            .textAlign(TextAlign.Center)
+            .padding({ left: 24, right: 24 })
+        }
+        .width('100%')
+        .constraintSize({ minHeight: '100%' })
+        .padding({ top: 16, bottom: 16 })
+        .justifyContent(FlexAlign.Center)
       }
-      .width('100%')
       .layoutWeight(1)
-      .justifyContent(FlexAlign.Center)
+      .width('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
     } else if (this.groups.length === 0) {
-      Column({ space: 10 }) {
-        Text(this.strings.noProxyGroupsHint)
-          .fontSize(this.sz(14.5))
-          .fontColor(this.palette.textMuted)
+      Scroll() {
+        Column({ space: 10 }) {
+          Text(this.strings.noProxyGroupsHint)
+            .fontSize(this.sz(14.5))
+            .fontColor(this.palette.textMuted)
+        }
+        .width('100%')
+        .constraintSize({ minHeight: '100%' })
+        .padding({ top: 16, bottom: 16 })
+        .justifyContent(FlexAlign.Center)
       }
-      .width('100%')
       .layoutWeight(1)
-      .justifyContent(FlexAlign.Center)
+      .width('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
     } else {
       Column() {
         this.buildGroupPills()
@@ -623,7 +753,7 @@ export struct ProxiesView {
 
   @Builder
   buildNodeCard(grp: ProxyGroup, node: ProxyNode) {
-    Column({ space: 6 }) {
+    Column({ space: 4 }) {
       Row({ space: 5 }) {
         Text(node.name)
           .fontSize(this.sz(13.5))
@@ -641,6 +771,8 @@ export struct ProxiesView {
         }
       }
       .width('100%')
+      .height(Math.round(20 * Math.max(1.0, this.fontScale)))
+      .alignItems(VerticalAlign.Center)
 
       Row({ space: 5 }) {
         Text(node.type)
@@ -676,7 +808,9 @@ export struct ProxiesView {
               .maxLines(1)
           }
         }
-        .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+        .height(Math.round(20 * Math.max(1.0, this.fontScale)))
+        .alignItems(VerticalAlign.Center)
+        .padding({ left: 7, right: 7 })
         .borderRadius(7)
         .backgroundColor(
           this.pressedKey === `node_delay_${grp.name}_${node.name}`
@@ -693,26 +827,39 @@ export struct ProxiesView {
         })
       }
       .width('100%')
+      .height(Math.round(22 * Math.max(1.0, this.fontScale)))
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')
+    .height(this.getNodeCardHeight())
+    .justifyContent(FlexAlign.SpaceBetween)
     .padding({ left: 10, right: 10, top: 9, bottom: 9 })
     .borderRadius(13)
     .clip(true)
     .backgroundColor(
-      this.pressedKey === `node_${grp.name}_${node.name}`
-        ? this.palette.bgPressed
-        : (grp.now === node.name ? this.palette.bgChipActive : this.palette.bgCard)
+      this.resolveBg(
+        `node_${grp.name}_${node.name}`,
+        grp.now === node.name ? this.palette.bgChipActive : this.palette.bgCard,
+        grp.now === node.name ? this.palette.bgChipActiveHover : this.palette.bgHover,
+        this.palette.bgPressed
+      )
     )
     .border({
       width: grp.now === node.name ? 1.5 : 1,
-      color: grp.now === node.name ? this.palette.borderActive : this.palette.border
+      color: grp.now === node.name
+        ? this.palette.borderActive
+        : (this.hoveredKey === `node_${grp.name}_${node.name}` ? this.palette.borderHover : this.palette.border)
+    })
+    .hoverEffect(HoverEffect.None)
+    .onHover((isHover: boolean) => {
+      this.handleHover(`node_${grp.name}_${node.name}`, isHover);
     })
     .onTouch((ev: TouchEvent) => {
       this.handleTouch(`node_${grp.name}_${node.name}`, ev);
     })
     .onClick(() => {
       if (this.isSelectableGroup(grp)) {
+        this.clearHover();
         this.onSelectProxy(grp.name, node.name);
       } else {
         this.onTestSingleDelay(node.name);
@@ -723,23 +870,37 @@ export struct ProxiesView {
   @Builder
   buildProvidersContent() {
     if (!this.isRunning) {
-      Column() {
-        Text(this.strings.startVpnToManageProxies)
-          .fontSize(this.sz(14.5))
-          .fontColor(this.palette.textMuted)
+      Scroll() {
+        Column() {
+          Text(this.strings.startVpnToManageProxies)
+            .fontSize(this.sz(14.5))
+            .fontColor(this.palette.textMuted)
+        }
+        .width('100%')
+        .constraintSize({ minHeight: '100%' })
+        .padding({ top: 16, bottom: 16 })
+        .justifyContent(FlexAlign.Center)
       }
-      .width('100%')
       .layoutWeight(1)
-      .justifyContent(FlexAlign.Center)
+      .width('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
     } else if (this.proxyProviders.length === 0 && this.ruleProviders.length === 0) {
-      Column() {
-        Text(this.strings.noProviders)
-          .fontSize(this.sz(14.5))
-          .fontColor(this.palette.textMuted)
+      Scroll() {
+        Column() {
+          Text(this.strings.noProviders)
+            .fontSize(this.sz(14.5))
+            .fontColor(this.palette.textMuted)
+        }
+        .width('100%')
+        .constraintSize({ minHeight: '100%' })
+        .padding({ top: 16, bottom: 16 })
+        .justifyContent(FlexAlign.Center)
       }
-      .width('100%')
       .layoutWeight(1)
-      .justifyContent(FlexAlign.Center)
+      .width('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
     } else {
       Scroll() {
         Column({ space: 14 }) {
@@ -774,7 +935,13 @@ export struct ProxiesView {
                       .fontColor(this.palette.accent)
                       .padding(6)
                       .borderRadius(8)
-                      .backgroundColor(this.pressedKey === `prov_proxy_${p.name}` ? this.palette.bgPressed : Color.Transparent)
+                      .backgroundColor(
+                        this.resolveBg(`prov_proxy_${p.name}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed)
+                      )
+                      .hoverEffect(HoverEffect.None)
+                      .onHover((isHover: boolean) => {
+                        this.handleHover(`prov_proxy_${p.name}`, isHover);
+                      })
                       .onTouch((ev: TouchEvent) => {
                         this.handleTouch(`prov_proxy_${p.name}`, ev);
                       })
@@ -840,7 +1007,13 @@ export struct ProxiesView {
                     .fontColor(this.palette.accent)
                     .padding(6)
                     .borderRadius(8)
-                    .backgroundColor(this.pressedKey === `prov_rule_${rp.name}` ? this.palette.bgPressed : Color.Transparent)
+                    .backgroundColor(
+                      this.resolveBg(`prov_rule_${rp.name}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed)
+                    )
+                    .hoverEffect(HoverEffect.None)
+                    .onHover((isHover: boolean) => {
+                      this.handleHover(`prov_rule_${rp.name}`, isHover);
+                    })
                     .onTouch((ev: TouchEvent) => {
                       this.handleTouch(`prov_rule_${rp.name}`, ev);
                     })
@@ -881,8 +1054,12 @@ export struct ProxiesView {
     .constraintSize({ maxWidth: 1080 })
     .onAreaChange((_oldVal: Area, newVal: Area) => {
       const w = Number(newVal.width);
+      const h = Number(newVal.height);
       if (w > 0 && Math.abs(w - this.contentWidthVp) >= 4) {
         this.contentWidthVp = w;
+      }
+      if (h > 0 && Math.abs(h - this.contentHeightVp) >= 4) {
+        this.contentHeightVp = h;
       }
     })
   }

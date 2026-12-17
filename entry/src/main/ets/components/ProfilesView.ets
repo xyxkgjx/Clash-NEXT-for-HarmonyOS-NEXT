@@ -56,9 +56,11 @@ export struct ProfilesView {
   @State private deleteTargetId: string = '';
   @State private isClipboardImporting: boolean = false;
   @State private pressedKey: string = '';
+  @State private hoveredKey: string = '';
 
   private touchStartX: number = 0;
   private touchStartY: number = 0;
+  private hoverStack: string[] = [];
 
   private handleTouch(key: string, event: TouchEvent): void {
     if (event.type === TouchType.Down) {
@@ -82,6 +84,42 @@ export struct ProfilesView {
     }
   }
 
+  private handleHover(key: string, isHover: boolean): void {
+    const next: string[] = [];
+    for (let i = 0; i < this.hoverStack.length; i++) {
+      if (this.hoverStack[i] !== key) {
+        next.push(this.hoverStack[i]);
+      }
+    }
+    if (isHover) {
+      next.push(key);
+    }
+    this.hoverStack = next;
+    this.hoveredKey = next.length > 0 ? next[next.length - 1] : '';
+  }
+
+  private clearHover(): void {
+    if (this.hoverStack.length > 0 || this.hoveredKey.length > 0) {
+      this.hoverStack = [];
+      this.hoveredKey = '';
+    }
+  }
+
+  private resolveBg(
+    key: string,
+    normalBg: ResourceColor,
+    hoverBg: ResourceColor,
+    pressedBg: ResourceColor
+  ): ResourceColor {
+    if (this.pressedKey === key) {
+      return pressedBg;
+    }
+    if (this.hoveredKey === key) {
+      return hoverBg;
+    }
+    return normalBg;
+  }
+
   private async handleClipboardImport(): Promise<void> {
     if (this.isClipboardImporting) {
       return;
@@ -103,6 +141,10 @@ export struct ProfilesView {
 
   private sz(base: number): number {
     return Math.round(base * this.fontScale);
+  }
+
+  private getProfileCardHeight(): number {
+    return Math.round(118 * Math.max(1.0, this.fontScale));
   }
 
   private isProfileUpdating(id: string): boolean {
@@ -186,11 +228,23 @@ export struct ProfilesView {
     .height(38)
     .padding({ left: 12, right: 12 })
     .borderRadius(9)
-    .backgroundColor(this.pressedKey === key ? this.palette.bgPressed : Color.Transparent)
+    .backgroundColor(
+      this.resolveBg(
+        key,
+        Color.Transparent,
+        danger ? this.palette.bgDangerSoftHover : this.palette.bgHover,
+        danger ? this.palette.bgDangerSoftPressed : this.palette.bgPressed
+      )
+    )
+    .hoverEffect(HoverEffect.None)
+    .onHover((isHover: boolean) => {
+      this.handleHover(key, isHover);
+    })
     .onTouch((ev: TouchEvent) => {
       this.handleTouch(key, ev);
     })
     .onClick(() => {
+      this.clearHover();
       action();
     })
   }
@@ -260,7 +314,15 @@ export struct ProfilesView {
           .height(34)
           .justifyContent(FlexAlign.Center)
           .borderRadius(10)
-          .backgroundColor(this.pressedKey === `prof_refresh_${p.id}` ? this.palette.bgPressed : this.palette.bgElevated)
+          .backgroundColor(
+            this.resolveBg(`prof_refresh_${p.id}`, this.palette.bgElevated, this.palette.bgHover, this.palette.bgPressed)
+          )
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            if (!this.isProfileUpdating(p.id)) {
+              this.handleHover(`prof_refresh_${p.id}`, isHover);
+            }
+          })
           .onTouch((ev: TouchEvent) => {
             ev.stopPropagation();
             if (!this.isProfileUpdating(p.id)) {
@@ -284,7 +346,13 @@ export struct ProfilesView {
         .height(34)
         .justifyContent(FlexAlign.Center)
         .borderRadius(10)
-        .backgroundColor(this.pressedKey === `prof_menu_${p.id}` ? this.palette.bgPressed : this.palette.bgElevated)
+        .backgroundColor(
+          this.resolveBg(`prof_menu_${p.id}`, this.palette.bgElevated, this.palette.bgHover, this.palette.bgPressed)
+        )
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover(`prof_menu_${p.id}`, isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           ev.stopPropagation();
           this.handleTouch(`prof_menu_${p.id}`, ev);
@@ -301,10 +369,12 @@ export struct ProfilesView {
             if (this.menuProfileId === p.id) {
               this.menuProfileId = '';
             }
+            this.clearHover();
           }
         })
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       if (p.total > 0) {
         Column({ space: 6 }) {
@@ -331,25 +401,50 @@ export struct ProfilesView {
         }
         .width('100%')
         .padding({ left: 32 })
+      } else {
+        Column({ space: 6 }) {
+          Divider().color(this.palette.divider).strokeWidth(0.5)
+          Text(p.type === 'url' && p.url.length > 0 ? p.url : this.strings.localFileTag)
+            .fontSize(this.sz(11.5))
+            .fontColor(this.palette.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+        .padding({ left: 32 })
       }
     }
     .width('100%')
+    .height(this.getProfileCardHeight())
+    .justifyContent(FlexAlign.SpaceBetween)
     .padding(16)
     .borderRadius(18)
     .backgroundColor(
-      this.pressedKey === `prof_card_${p.id}`
-        ? this.palette.bgPressed
-        : (p.active ? this.palette.bgChipActive : this.palette.bgCard)
+      this.resolveBg(
+        `prof_card_${p.id}`,
+        p.active ? this.palette.bgChipActive : this.palette.bgCard,
+        p.active ? this.palette.bgChipActiveHover : this.palette.bgHover,
+        this.palette.bgPressed
+      )
     )
     .border({
       width: p.active ? 1.5 : 1,
-      color: p.active ? this.palette.borderActive : this.palette.border
+      color: p.active
+        ? this.palette.borderActive
+        : (this.hoveredKey === `prof_card_${p.id}` ? this.palette.borderHover : this.palette.border)
+    })
+    .hoverEffect(HoverEffect.None)
+    .onHover((isHover: boolean) => {
+      this.handleHover(`prof_card_${p.id}`, isHover);
     })
     .onTouch((ev: TouchEvent) => {
       this.handleTouch(`prof_card_${p.id}`, ev);
     })
     .onClick(() => {
       if (!p.active) {
+        this.clearHover();
         this.onActivateProfile(p.id);
       }
     })
@@ -365,183 +460,221 @@ export struct ProfilesView {
         .onClick(() => {
           if (!this.isImporting) {
             this.showCreateModal = false;
+            this.clearHover();
           }
         })
 
-      Column({ space: 14 }) {
-        Row() {
-          Text(this.strings.newProfile)
-            .fontSize(this.sz(17))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.palette.textPrimary)
-          Blank()
-          Text('✕')
-            .fontSize(this.sz(17))
-            .fontColor(this.palette.textMuted)
-            .padding(6)
-            .borderRadius(8)
-            .backgroundColor(this.pressedKey === 'create_close' ? this.palette.bgPressed : Color.Transparent)
-            .onTouch((ev: TouchEvent) => {
-              if (!this.isImporting) {
-                this.handleTouch('create_close', ev);
-              }
-            })
-            .onClick(() => {
-              if (!this.isImporting) {
-                this.showCreateModal = false;
-              }
-            })
-        }
-        .width('100%')
-
-        Row({ space: 4 }) {
-          ForEach(['url', 'file', 'manual'], (m: string) => {
+      Column() {
+        Scroll() {
+          Column({ space: 14 }) {
             Row() {
-              Text(m === 'url' ? this.strings.importFromUrl : (m === 'file' ? this.strings.importFromFile : this.strings.createManual))
-                .fontSize(this.sz(12.5))
-                .fontWeight(this.createMode === m ? 600 : FontWeight.Medium)
-                .fontColor(this.createMode === m ? this.palette.textPrimary : this.palette.textMuted)
-                .maxLines(1)
+              Text(this.strings.newProfile)
+                .fontSize(this.sz(17))
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette.textPrimary)
+              Blank()
+              Text('✕')
+                .fontSize(this.sz(17))
+                .fontColor(this.palette.textMuted)
+                .padding(6)
+                .borderRadius(8)
+                .backgroundColor(this.resolveBg('create_close', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  if (!this.isImporting) {
+                    this.handleHover('create_close', isHover);
+                  }
+                })
+                .onTouch((ev: TouchEvent) => {
+                  if (!this.isImporting) {
+                    this.handleTouch('create_close', ev);
+                  }
+                })
+                .onClick(() => {
+                  if (!this.isImporting) {
+                    this.showCreateModal = false;
+                    this.clearHover();
+                  }
+                })
             }
-            .layoutWeight(1)
-            .height(34)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(9)
-            .backgroundColor(
-              this.pressedKey === `create_mode_${m}`
-                ? this.palette.bgPressed
-                : (this.createMode === m ? this.palette.bgCard : Color.Transparent)
-            )
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch(`create_mode_${m}`, ev);
-            })
-            .onClick(() => {
-              this.createMode = m as 'url' | 'file' | 'manual';
-              this.createError = '';
-            })
-          }, (m: string) => m)
-        }
-        .width('100%')
-        .padding(3)
-        .borderRadius(11)
-        .backgroundColor(this.palette.bgInput)
+            .width('100%')
 
-        TextInput({ placeholder: this.strings.profileName, text: this.inputName })
-          .height(42)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textPrimary)
-          .placeholderColor(this.palette.textMuted)
-          .backgroundColor(this.palette.bgInput)
-          .borderRadius(12)
-          .padding({ left: 12, right: 12 })
-          .onChange((val: string) => {
-            this.inputName = val;
-          })
-
-        if (this.createMode === 'url') {
-          TextInput({ placeholder: 'https://...', text: this.inputUrl })
-            .height(42)
-            .fontSize(this.sz(14))
-            .fontColor(this.palette.textPrimary)
-            .placeholderColor(this.palette.textMuted)
+            Row({ space: 4 }) {
+              ForEach(['url', 'file', 'manual'], (m: string) => {
+                Row() {
+                  Text(m === 'url' ? this.strings.importFromUrl : (m === 'file' ? this.strings.importFromFile : this.strings.createManual))
+                    .fontSize(this.sz(12.5))
+                    .fontWeight(this.createMode === m ? 600 : FontWeight.Medium)
+                    .fontColor(this.createMode === m ? this.palette.textPrimary : this.palette.textMuted)
+                    .maxLines(1)
+                }
+                .layoutWeight(1)
+                .height(34)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(9)
+                .backgroundColor(
+                  this.resolveBg(
+                    `create_mode_${m}`,
+                    this.createMode === m ? this.palette.bgCard : Color.Transparent,
+                    this.palette.bgHover,
+                    this.palette.bgPressed
+                  )
+                )
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover(`create_mode_${m}`, isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch(`create_mode_${m}`, ev);
+                })
+                .onClick(() => {
+                  this.createMode = m as 'url' | 'file' | 'manual';
+                  this.createError = '';
+                })
+              }, (m: string) => m)
+            }
+            .width('100%')
+            .padding(3)
+            .borderRadius(11)
             .backgroundColor(this.palette.bgInput)
-            .borderRadius(12)
-            .padding({ left: 12, right: 12 })
-            .onChange((val: string) => {
-              this.inputUrl = val;
-            })
 
-          Row({ space: 10 }) {
-            Text(this.strings.autoUpdateInterval)
-              .fontSize(this.sz(13))
-              .fontColor(this.palette.textSecondary)
-            TextInput({ placeholder: '0', text: this.inputInterval })
-              .width(82)
-              .height(38)
-              .type(InputType.Number)
+            TextInput({ placeholder: this.strings.profileName, text: this.inputName })
+              .height(42)
               .fontSize(this.sz(14))
               .fontColor(this.palette.textPrimary)
+              .placeholderColor(this.palette.textMuted)
               .backgroundColor(this.palette.bgInput)
-              .borderRadius(10)
-              .padding({ left: 10, right: 10 })
+              .borderRadius(12)
+              .padding({ left: 12, right: 12 })
               .onChange((val: string) => {
-                this.inputInterval = val;
+                this.inputName = val;
               })
-            Text(this.strings.minutesUnit)
-              .fontSize(this.sz(12))
-              .fontColor(this.palette.textMuted)
+
+            if (this.createMode === 'url') {
+              TextInput({ placeholder: 'https://...', text: this.inputUrl })
+                .height(42)
+                .fontSize(this.sz(14))
+                .fontColor(this.palette.textPrimary)
+                .placeholderColor(this.palette.textMuted)
+                .backgroundColor(this.palette.bgInput)
+                .borderRadius(12)
+                .padding({ left: 12, right: 12 })
+                .onChange((val: string) => {
+                  this.inputUrl = val;
+                })
+
+              Row({ space: 10 }) {
+                Text(this.strings.autoUpdateInterval)
+                  .fontSize(this.sz(13))
+                  .fontColor(this.palette.textSecondary)
+                TextInput({ placeholder: '0', text: this.inputInterval })
+                  .width(82)
+                  .height(38)
+                  .type(InputType.Number)
+                  .fontSize(this.sz(14))
+                  .fontColor(this.palette.textPrimary)
+                  .backgroundColor(this.palette.bgInput)
+                  .borderRadius(10)
+                  .padding({ left: 10, right: 10 })
+                  .onChange((val: string) => {
+                    this.inputInterval = val;
+                  })
+                Text(this.strings.minutesUnit)
+                  .fontSize(this.sz(12))
+                  .fontColor(this.palette.textMuted)
+                  .layoutWeight(1)
+              }
+              .width('100%')
+            } else if (this.createMode === 'manual') {
+              TextArea({ text: this.inputYaml })
+                .height(170)
+                .fontSize(this.sz(12.5))
+                .fontColor(this.palette.textPrimary)
+                .backgroundColor(this.palette.bgInput)
+                .borderRadius(12)
+                .padding(10)
+                .onChange((val: string) => {
+                  this.inputYaml = val;
+                })
+            }
+
+            if (this.createError.length > 0) {
+              Text(this.createError)
+                .fontSize(this.sz(12.5))
+                .fontColor(this.palette.danger)
+                .width('100%')
+            }
+
+            Row({ space: 10 }) {
+              Button(this.strings.cancel)
+                .layoutWeight(1)
+                .height(42)
+                .fontSize(this.sz(14.5))
+                .fontColor(this.palette.textSecondary)
+                .backgroundColor(this.resolveBg('create_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
+                .borderRadius(12)
+                .stateEffect(false)
+                .enabled(!this.isImporting)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  if (!this.isImporting) {
+                    this.handleHover('create_cancel', isHover);
+                  }
+                })
+                .onTouch((ev: TouchEvent) => {
+                  if (!this.isImporting) {
+                    this.handleTouch('create_cancel', ev);
+                  }
+                })
+                .onClick(() => {
+                  this.showCreateModal = false;
+                  this.clearHover();
+                })
+
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 6 }) {
+                  if (this.isImporting) {
+                    LoadingProgress().width(16).height(16).color('#FFFFFF')
+                  }
+                  Text(this.strings.confirm)
+                    .fontSize(this.sz(14.5))
+                    .fontWeight(600)
+                    .fontColor('#FFFFFF')
+                }
+              }
               .layoutWeight(1)
+              .height(42)
+              .backgroundColor(
+                this.resolveBg('create_confirm', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed)
+              )
+              .borderRadius(12)
+              .stateEffect(false)
+              .enabled(!this.isImporting)
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                if (!this.isImporting) {
+                  this.handleHover('create_confirm', isHover);
+                }
+              })
+              .onTouch((ev: TouchEvent) => {
+                if (!this.isImporting) {
+                  this.handleTouch('create_confirm', ev);
+                }
+              })
+              .onClick(() => {
+                this.handleCreateConfirm();
+              })
+            }
+            .width('100%')
           }
           .width('100%')
-        } else if (this.createMode === 'manual') {
-          TextArea({ text: this.inputYaml })
-            .height(170)
-            .fontSize(this.sz(12.5))
-            .fontColor(this.palette.textPrimary)
-            .backgroundColor(this.palette.bgInput)
-            .borderRadius(12)
-            .padding(10)
-            .onChange((val: string) => {
-              this.inputYaml = val;
-            })
-        }
-
-        if (this.createError.length > 0) {
-          Text(this.createError)
-            .fontSize(this.sz(12.5))
-            .fontColor(this.palette.danger)
-            .width('100%')
-        }
-
-        Row({ space: 10 }) {
-          Button(this.strings.cancel)
-            .layoutWeight(1)
-            .height(42)
-            .fontSize(this.sz(14.5))
-            .fontColor(this.palette.textSecondary)
-            .backgroundColor(this.pressedKey === 'create_cancel' ? this.palette.bgPressed : this.palette.bgInput)
-            .borderRadius(12)
-            .stateEffect(false)
-            .enabled(!this.isImporting)
-            .onTouch((ev: TouchEvent) => {
-              if (!this.isImporting) {
-                this.handleTouch('create_cancel', ev);
-              }
-            })
-            .onClick(() => {
-              this.showCreateModal = false;
-            })
-
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 6 }) {
-              if (this.isImporting) {
-                LoadingProgress().width(16).height(16).color('#FFFFFF')
-              }
-              Text(this.strings.confirm)
-                .fontSize(this.sz(14.5))
-                .fontWeight(600)
-                .fontColor('#FFFFFF')
-            }
-          }
-          .layoutWeight(1)
-          .height(42)
-          .backgroundColor(this.pressedKey === 'create_confirm' ? this.palette.bgAccentPressed : this.palette.accent)
-          .borderRadius(12)
-          .stateEffect(false)
-          .enabled(!this.isImporting)
-          .onTouch((ev: TouchEvent) => {
-            if (!this.isImporting) {
-              this.handleTouch('create_confirm', ev);
-            }
-          })
-          .onClick(() => {
-            this.handleCreateConfirm();
-          })
         }
         .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
       }
       .width('90%')
-      .constraintSize({ maxWidth: 460 })
+      .constraintSize({ maxWidth: 460, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
       .backgroundColor(this.palette.bgCard)
@@ -594,104 +727,123 @@ export struct ProfilesView {
         .backgroundColor(this.palette.bgOverlay)
         .onClick(() => {
           this.editingMetaProfile = null;
+          this.clearHover();
         })
 
-      Column({ space: 14 }) {
-        Text(this.strings.editProfile)
-          .fontSize(this.sz(17))
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.palette.textPrimary)
-          .alignSelf(ItemAlign.Start)
+      Column() {
+        Scroll() {
+          Column({ space: 14 }) {
+            Text(this.strings.editProfile)
+              .fontSize(this.sz(17))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette.textPrimary)
+              .alignSelf(ItemAlign.Start)
 
-        TextInput({ placeholder: this.strings.profileName, text: this.editName })
-          .height(42)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textPrimary)
-          .backgroundColor(this.palette.bgInput)
-          .borderRadius(12)
-          .padding({ left: 12, right: 12 })
-          .onChange((val: string) => {
-            this.editName = val;
-          })
-
-        if (this.editingMetaProfile !== null && this.editingMetaProfile.type === 'url') {
-          TextInput({ placeholder: 'https://...', text: this.editUrl })
-            .height(42)
-            .fontSize(this.sz(14))
-            .fontColor(this.palette.textPrimary)
-            .backgroundColor(this.palette.bgInput)
-            .borderRadius(12)
-            .padding({ left: 12, right: 12 })
-            .onChange((val: string) => {
-              this.editUrl = val;
-            })
-
-          Row({ space: 10 }) {
-            Text(this.strings.autoUpdateInterval)
-              .fontSize(this.sz(13))
-              .fontColor(this.palette.textSecondary)
-            TextInput({ placeholder: '0', text: this.editInterval })
-              .width(82)
-              .height(38)
-              .type(InputType.Number)
+            TextInput({ placeholder: this.strings.profileName, text: this.editName })
+              .height(42)
               .fontSize(this.sz(14))
               .fontColor(this.palette.textPrimary)
               .backgroundColor(this.palette.bgInput)
-              .borderRadius(10)
-              .padding({ left: 10, right: 10 })
+              .borderRadius(12)
+              .padding({ left: 12, right: 12 })
               .onChange((val: string) => {
-                this.editInterval = val;
+                this.editName = val;
               })
-            Text(this.strings.minutesUnit)
-              .fontSize(this.sz(12))
-              .fontColor(this.palette.textMuted)
-              .layoutWeight(1)
+
+            if (this.editingMetaProfile !== null && this.editingMetaProfile.type === 'url') {
+              TextInput({ placeholder: 'https://...', text: this.editUrl })
+                .height(42)
+                .fontSize(this.sz(14))
+                .fontColor(this.palette.textPrimary)
+                .backgroundColor(this.palette.bgInput)
+                .borderRadius(12)
+                .padding({ left: 12, right: 12 })
+                .onChange((val: string) => {
+                  this.editUrl = val;
+                })
+
+              Row({ space: 10 }) {
+                Text(this.strings.autoUpdateInterval)
+                  .fontSize(this.sz(13))
+                  .fontColor(this.palette.textSecondary)
+                TextInput({ placeholder: '0', text: this.editInterval })
+                  .width(82)
+                  .height(38)
+                  .type(InputType.Number)
+                  .fontSize(this.sz(14))
+                  .fontColor(this.palette.textPrimary)
+                  .backgroundColor(this.palette.bgInput)
+                  .borderRadius(10)
+                  .padding({ left: 10, right: 10 })
+                  .onChange((val: string) => {
+                    this.editInterval = val;
+                  })
+                Text(this.strings.minutesUnit)
+                  .fontSize(this.sz(12))
+                  .fontColor(this.palette.textMuted)
+                  .layoutWeight(1)
+              }
+              .width('100%')
+            }
+
+            Row({ space: 10 }) {
+              Button(this.strings.cancel)
+                .layoutWeight(1)
+                .height(42)
+                .fontColor(this.palette.textSecondary)
+                .backgroundColor(this.resolveBg('edit_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('edit_cancel', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('edit_cancel', ev);
+                })
+                .onClick(() => {
+                  this.editingMetaProfile = null;
+                  this.clearHover();
+                })
+
+              Button(this.strings.save)
+                .layoutWeight(1)
+                .height(42)
+                .fontColor('#FFFFFF')
+                .backgroundColor(this.resolveBg('edit_save', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('edit_save', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('edit_save', ev);
+                })
+                .onClick(() => {
+                  if (this.editingMetaProfile !== null) {
+                    const mins = parseInt(this.editInterval.trim(), 10);
+                    this.onSaveProfileMeta(
+                      this.editingMetaProfile.id,
+                      this.editName,
+                      this.editUrl,
+                      Number.isFinite(mins) && mins >= 0 ? mins : 0
+                    );
+                  }
+                  this.editingMetaProfile = null;
+                  this.clearHover();
+                })
+            }
+            .width('100%')
           }
           .width('100%')
         }
-
-        Row({ space: 10 }) {
-          Button(this.strings.cancel)
-            .layoutWeight(1)
-            .height(42)
-            .fontColor(this.palette.textSecondary)
-            .backgroundColor(this.pressedKey === 'edit_cancel' ? this.palette.bgPressed : this.palette.bgInput)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('edit_cancel', ev);
-            })
-            .onClick(() => {
-              this.editingMetaProfile = null;
-            })
-
-          Button(this.strings.save)
-            .layoutWeight(1)
-            .height(42)
-            .fontColor('#FFFFFF')
-            .backgroundColor(this.pressedKey === 'edit_save' ? this.palette.bgAccentPressed : this.palette.accent)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('edit_save', ev);
-            })
-            .onClick(() => {
-              if (this.editingMetaProfile !== null) {
-                const mins = parseInt(this.editInterval.trim(), 10);
-                this.onSaveProfileMeta(
-                  this.editingMetaProfile.id,
-                  this.editName,
-                  this.editUrl,
-                  Number.isFinite(mins) && mins >= 0 ? mins : 0
-                );
-              }
-              this.editingMetaProfile = null;
-            })
-        }
         .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
       }
       .width('88%')
-      .constraintSize({ maxWidth: 420 })
+      .constraintSize({ maxWidth: 420, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
       .backgroundColor(this.palette.bgCard)
@@ -710,12 +862,17 @@ export struct ProfilesView {
           .fontColor(this.palette.textPrimary)
           .padding({ left: 8, right: 8, top: 6, bottom: 6 })
           .borderRadius(10)
-          .backgroundColor(this.pressedKey === 'yaml_back' ? this.palette.bgPressed : Color.Transparent)
+          .backgroundColor(this.resolveBg('yaml_back', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('yaml_back', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('yaml_back', ev);
           })
           .onClick(() => {
             this.editingYamlProfile = null;
+            this.clearHover();
           })
 
         Text(this.editingYamlProfile !== null ? this.editingYamlProfile.name : '')
@@ -730,9 +887,13 @@ export struct ProfilesView {
           .height(34)
           .fontSize(this.sz(12.5))
           .fontColor(this.palette.accent)
-          .backgroundColor(this.pressedKey === 'yaml_validate' ? this.palette.bgPressed : this.palette.bgChipActive)
+          .backgroundColor(this.resolveBg('yaml_validate', this.palette.bgChipActive, this.palette.bgChipActiveHover, this.palette.bgPressed))
           .borderRadius(10)
           .stateEffect(false)
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('yaml_validate', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('yaml_validate', ev);
           })
@@ -751,9 +912,13 @@ export struct ProfilesView {
           .height(34)
           .fontSize(this.sz(12.5))
           .fontColor('#FFFFFF')
-          .backgroundColor(this.pressedKey === 'yaml_save' ? this.palette.bgAccentPressed : this.palette.accent)
+          .backgroundColor(this.resolveBg('yaml_save', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
           .borderRadius(10)
           .stateEffect(false)
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('yaml_save', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('yaml_save', ev);
           })
@@ -762,6 +927,7 @@ export struct ProfilesView {
               const err = this.onSaveYaml(this.editingYamlProfile.id, this.yamlDraft);
               if (err.length === 0) {
                 this.editingYamlProfile = null;
+                this.clearHover();
               } else {
                 this.yamlCheckOk = false;
                 this.yamlCheckMsg = `${this.strings.yamlInvalidToast}${err}`;
@@ -809,50 +975,69 @@ export struct ProfilesView {
         .backgroundColor(this.palette.bgOverlay)
         .onClick(() => {
           this.deleteTargetId = '';
+          this.clearHover();
         })
 
-      Column({ space: 16 }) {
-        Text(this.strings.deleteText)
-          .fontSize(this.sz(17))
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.palette.textPrimary)
-        Text('?')
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textSecondary)
-        Row({ space: 10 }) {
-          Button(this.strings.cancel)
-            .layoutWeight(1)
-            .height(40)
-            .fontColor(this.palette.textSecondary)
-            .backgroundColor(this.pressedKey === 'del_cancel' ? this.palette.bgPressed : this.palette.bgInput)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('del_cancel', ev);
-            })
-            .onClick(() => {
-              this.deleteTargetId = '';
-            })
-          Button(this.strings.deleteText)
-            .layoutWeight(1)
-            .height(40)
-            .fontColor('#FFFFFF')
-            .backgroundColor(this.pressedKey === 'del_confirm' ? this.palette.bgDangerPressed : this.palette.danger)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('del_confirm', ev);
-            })
-            .onClick(() => {
-              const target = this.deleteTargetId;
-              this.deleteTargetId = '';
-              this.onDeleteProfile(target);
-            })
+      Column() {
+        Scroll() {
+          Column({ space: 16 }) {
+            Text(this.strings.deleteText)
+              .fontSize(this.sz(17))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette.textPrimary)
+            Text('?')
+              .fontSize(this.sz(14))
+              .fontColor(this.palette.textSecondary)
+            Row({ space: 10 }) {
+              Button(this.strings.cancel)
+                .layoutWeight(1)
+                .height(40)
+                .fontColor(this.palette.textSecondary)
+                .backgroundColor(this.resolveBg('del_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('del_cancel', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('del_cancel', ev);
+                })
+                .onClick(() => {
+                  this.deleteTargetId = '';
+                  this.clearHover();
+                })
+              Button(this.strings.deleteText)
+                .layoutWeight(1)
+                .height(40)
+                .fontColor('#FFFFFF')
+                .backgroundColor(this.resolveBg('del_confirm', this.palette.danger, this.palette.bgDangerHover, this.palette.bgDangerPressed))
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('del_confirm', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('del_confirm', ev);
+                })
+                .onClick(() => {
+                  const target = this.deleteTargetId;
+                  this.deleteTargetId = '';
+                  this.clearHover();
+                  this.onDeleteProfile(target);
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
         }
         .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
       }
       .width('82%')
-      .constraintSize({ maxWidth: 340 })
+      .constraintSize({ maxWidth: 340, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
       .backgroundColor(this.palette.bgCard)
@@ -890,9 +1075,17 @@ export struct ProfilesView {
             }
             .height(36)
             .borderRadius(10)
-            .backgroundColor(this.pressedKey === 'prof_update_all' ? this.palette.bgPressed : this.palette.bgChipActive)
+            .backgroundColor(
+              this.resolveBg('prof_update_all', this.palette.bgChipActive, this.palette.bgChipActiveHover, this.palette.bgPressed)
+            )
             .stateEffect(false)
             .enabled(!this.isUpdatingAll)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              if (!this.isUpdatingAll) {
+                this.handleHover('prof_update_all', isHover);
+              }
+            })
             .onTouch((ev: TouchEvent) => {
               if (!this.isUpdatingAll) {
                 this.handleTouch('prof_update_all', ev);
@@ -931,8 +1124,14 @@ export struct ProfilesView {
           }
           .height(36)
           .borderRadius(10)
-          .backgroundColor(this.pressedKey === 'prof_new_hdr' ? this.palette.bgAccentPressed : this.palette.accent)
+          .backgroundColor(
+            this.resolveBg('prof_new_hdr', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed)
+          )
           .stateEffect(false)
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('prof_new_hdr', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('prof_new_hdr', ev);
           })
@@ -944,57 +1143,70 @@ export struct ProfilesView {
         .padding({ left: 16, right: 16, top: 14, bottom: 10 })
 
         if (this.profiles.length === 0) {
-          Column({ space: 12 }) {
-            Text('📄')
-              .fontSize(42)
-            Text(this.strings.emptyProfilesTitle)
-              .fontSize(this.sz(17))
-              .fontWeight(600)
-              .fontColor(this.palette.textPrimary)
-            Text(this.strings.emptyProfilesDesc)
-              .fontSize(this.sz(13.5))
-              .fontColor(this.palette.textMuted)
-              .textAlign(TextAlign.Center)
-              .padding({ left: 28, right: 28 })
-            Row({ space: 10 }) {
-              PasteButton({
-                icon: PasteIconStyle.LINES,
-                text: PasteDescription.PASTE,
-                buttonType: ButtonType.Normal
-              })
-                .height(40)
-                .borderRadius(12)
-                .backgroundColor('#0F766E')
-                .fontColor('#FFFFFF')
-                .iconColor('#FFFFFF')
-                .fontSize(14)
-                .iconSize(16)
-                .padding({ left: 16, right: 16 })
-                .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => {
-                  if (result === PasteButtonOnClickResult.SUCCESS) {
-                    this.handleClipboardImport();
-                  }
+          Scroll() {
+            Column({ space: 12 }) {
+              Text('📄')
+                .fontSize(42)
+              Text(this.strings.emptyProfilesTitle)
+                .fontSize(this.sz(17))
+                .fontWeight(600)
+                .fontColor(this.palette.textPrimary)
+              Text(this.strings.emptyProfilesDesc)
+                .fontSize(this.sz(13.5))
+                .fontColor(this.palette.textMuted)
+                .textAlign(TextAlign.Center)
+                .padding({ left: 28, right: 28 })
+              Row({ space: 10 }) {
+                PasteButton({
+                  icon: PasteIconStyle.LINES,
+                  text: PasteDescription.PASTE,
+                  buttonType: ButtonType.Normal
                 })
+                  .height(40)
+                  .borderRadius(12)
+                  .backgroundColor('#0F766E')
+                  .fontColor('#FFFFFF')
+                  .iconColor('#FFFFFF')
+                  .fontSize(14)
+                  .iconSize(16)
+                  .padding({ left: 16, right: 16 })
+                  .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => {
+                    if (result === PasteButtonOnClickResult.SUCCESS) {
+                      this.handleClipboardImport();
+                    }
+                  })
 
-              Button(`+ ${this.strings.newProfile}`)
-                .height(40)
-                .fontSize(this.sz(14))
-                .fontColor('#FFFFFF')
-                .backgroundColor(this.pressedKey === 'prof_new_empty' ? this.palette.bgAccentPressed : this.palette.accent)
-                .borderRadius(12)
-                .stateEffect(false)
-                .onTouch((ev: TouchEvent) => {
-                  this.handleTouch('prof_new_empty', ev);
-                })
-                .onClick(() => {
-                  this.openCreateModal();
-                })
+                Button(`+ ${this.strings.newProfile}`)
+                  .height(40)
+                  .fontSize(this.sz(14))
+                  .fontColor('#FFFFFF')
+                  .backgroundColor(
+                    this.resolveBg('prof_new_empty', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed)
+                  )
+                  .borderRadius(12)
+                  .stateEffect(false)
+                  .hoverEffect(HoverEffect.None)
+                  .onHover((isHover: boolean) => {
+                    this.handleHover('prof_new_empty', isHover);
+                  })
+                  .onTouch((ev: TouchEvent) => {
+                    this.handleTouch('prof_new_empty', ev);
+                  })
+                  .onClick(() => {
+                    this.openCreateModal();
+                  })
+              }
+              .margin({ top: 6 })
             }
-            .margin({ top: 6 })
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .padding({ top: 16, bottom: 20 })
+            .justifyContent(FlexAlign.Center)
           }
-          .width('100%')
           .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
+          .width('100%')
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
         } else {
           Scroll() {
             Grid() {

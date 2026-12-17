@@ -5,9 +5,15 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 const DOMAIN = 0x0000;
 const TAG = 'ClashNotice';
 
+export const VPN_NOTIFICATION_ID: number = 10086;
+
+export interface ActiveNoticeState {
+  keepAlive: boolean;
+  queried: boolean;
+}
+
 export class NotificationService {
   private promptedThisSession: boolean = false;
-  private liveViewUnsupported: boolean = false;
 
   async ensurePermission(context: common.UIAbilityContext): Promise<boolean> {
     try {
@@ -31,58 +37,15 @@ export class NotificationService {
     }
   }
 
-  async publishVpnLiveNotice(
-    notificationId: number,
+  async publishVpnNotice(
     title: string,
     text: string,
     agentObj?: WantAgent
-  ): Promise<void> {
-    if (!this.liveViewUnsupported) {
-      const templateData: Record<string, Object> = {
-        'title': title,
-        'fileName': text,
-        'progressValue': 0
-      };
-      const request: notificationManager.NotificationRequest = {
-        id: notificationId,
-        notificationSlotType: notificationManager.SlotType.LIVE_VIEW,
-        isAlertOnce: true,
-        isOngoing: true,
-        isUnremovable: true,
-        tapDismissed: false,
-        wantAgent: agentObj,
-        content: {
-          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW,
-          systemLiveView: {
-            typeCode: 8,
-            title: title,
-            text: text
-          }
-        },
-        template: {
-          name: 'downloadTemplate',
-          data: templateData
-        }
-      };
-
-      try {
-        await notificationManager.publish(request);
-        return;
-      } catch (liveErr) {
-        const errStr = JSON.stringify(liveErr);
-        if (errStr.indexOf('202') >= 0 || errStr.indexOf('1600029') >= 0) {
-          this.liveViewUnsupported = true;
-        }
-        hilog.warn(DOMAIN, TAG, 'LIVE_VIEW publish fallback: %{public}s', errStr);
-      }
-    }
-
-    const fallbackRequest: notificationManager.NotificationRequest = {
-      id: notificationId,
+  ): Promise<boolean> {
+    const request: notificationManager.NotificationRequest = {
+      id: VPN_NOTIFICATION_ID,
       notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
       isAlertOnce: true,
-      isOngoing: true,
-      isUnremovable: true,
       tapDismissed: false,
       wantAgent: agentObj,
       content: {
@@ -95,9 +58,32 @@ export class NotificationService {
     };
 
     try {
-      await notificationManager.publish(fallbackRequest);
+      await notificationManager.publish(request);
+      return true;
     } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'fallback notification publish failed: %{public}s', JSON.stringify(err));
+      hilog.warn(DOMAIN, TAG, 'publishVpnNotice failed: %{public}s', JSON.stringify(err));
+      return false;
+    }
+  }
+
+  async cleanupStrayAndCheck(keepId: number = VPN_NOTIFICATION_ID): Promise<ActiveNoticeState> {
+    try {
+      const list = await notificationManager.getActiveNotifications();
+      let keepAlive = false;
+      for (let i = 0; i < list.length; i++) {
+        const id = list[i].id;
+        if (id !== undefined) {
+          if (id === keepId) {
+            keepAlive = true;
+          } else {
+            await this.cancel(id);
+          }
+        }
+      }
+      return { keepAlive: keepAlive, queried: true };
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'cleanupStrayAndCheck failed: %{public}s', JSON.stringify(err));
+      return { keepAlive: false, queried: false };
     }
   }
 
@@ -109,6 +95,14 @@ export class NotificationService {
       await notificationManager.cancel(notificationId);
     } catch (err) {
       // ignore if already removed
+    }
+  }
+
+  async cancelAll(): Promise<void> {
+    try {
+      await notificationManager.cancelAll();
+    } catch (err) {
+      await this.cancel(VPN_NOTIFICATION_ID);
     }
   }
 }

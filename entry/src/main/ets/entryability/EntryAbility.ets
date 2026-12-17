@@ -59,7 +59,7 @@ export default class EntryAbility extends UIAbility {
   onDestroy(): void {
     hilog.info(DOMAIN, TAG, 'EntryAbility onDestroy');
     if (!storageService.loadVpnState().running) {
-      vpnBackgroundTask.stop().catch(() => {});
+      vpnBackgroundTask.clearNotifications().catch(() => {});
     }
     if (this.mainWindow !== null) {
       try {
@@ -145,7 +145,6 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, 'EntryAbility onForeground');
     AppStorage.setOrCreate<boolean>('isForeground', true);
     this.syncMissionLabel();
-    vpnBackgroundTask.reconcile();
     if (this.context.config.colorMode !== undefined) {
       AppStorage.setOrCreate<number>('systemColorMode', this.context.config.colorMode);
     }

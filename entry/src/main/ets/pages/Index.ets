@@ -1,4 +1,5 @@
 ﻿import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { connection, vpnExtension } from '@kit.NetworkKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -38,10 +39,12 @@ import { notificationService } from '../services/NotificationService';
 import { profileService } from '../services/ProfileService';
 import { storageService } from '../services/StorageService';
 import { vpnBackgroundTask } from '../services/VpnBackgroundTask';
-import { showToast } from '../utils/FileHelper';
+import { UpdateCheckResult, UpdateProxyConfig, updateService } from '../services/UpdateService';
+import { openExternalUrl, showToast } from '../utils/FileHelper';
 import { parseImportDeepLink } from '../utils/DeepLinkHelper';
 import { DashboardView } from '../components/DashboardView';
 import { LogsView } from '../components/LogsView';
+import { MarkdownView } from '../components/MarkdownView';
 import { ProfilesView } from '../components/ProfilesView';
 import { ProxiesView } from '../components/ProxiesView';
 import { SettingsView } from '../components/SettingsView';
@@ -65,6 +68,7 @@ struct Index {
   @State private activeTab: NavTab = 'dashboard';
   @State private settingsSubPage: string = '';
   @State private rootWidthVp: number = 0;
+  @State private rootHeightVp: number = 0;
 
   @State private prefs: AppPreferences = new AppPreferences();
   @State private netSettings: NetworkSettings = new NetworkSettings();
@@ -115,16 +119,24 @@ struct Index {
   @State private vpnErrorReason: string = '';
   @State private vpnErrorDetail: string = '';
   @State private pressedKey: string = '';
+  @State private hoveredKey: string = '';
+  @State private isCheckingUpdate: boolean = false;
+  @State private updateModalInfo: UpdateCheckResult | null = null;
+  @State private latestVersionFound: string = '';
 
   private touchStartX: number = 0;
   private touchStartY: number = 0;
+  private hoverStack: string[] = [];
   private lastLogSeq: number = 0;
   private pollTimer: number = -1;
+  private autoUpdateTimer: number = -1;
   private pollInFlight: boolean = false;
   private lastHandledDeepLinkSeq: number = 0;
   private isCoreReady: boolean = false;
   private isImportingDeepLink: boolean = false;
   private modeSwitchLockUntil: number = 0;
+  private consecutiveStatsFails: number = 0;
+  private lastAutoRecoverAt: number = 0;
 
   aboutToAppear(): void {
     const context = this.getHostContext();
@@ -133,6 +145,7 @@ struct Index {
     vpnBackgroundTask.init(context);
 
     this.prefs = storageService.loadPreferences();
+    this.logsPaused = this.prefs.logsPaused;
     this.currentMode = this.prefs.selectedMode;
     this.snapshot.mode = this.currentMode;
     this.netSettings = storageService.loadNetworkSettings();
@@ -159,10 +172,19 @@ struct Index {
     });
 
     this.startPolling();
+    if (this.prefs.autoCheckUpdate) {
+      this.autoUpdateTimer = setTimeout(() => {
+        this.handleCheckUpdate(true);
+      }, 1800);
+    }
   }
 
   aboutToDisappear(): void {
     this.stopPolling();
+    if (this.autoUpdateTimer >= 0) {
+      clearTimeout(this.autoUpdateTimer);
+      this.autoUpdateTimer = -1;
+    }
   }
 
   onSystemColorChanged(): void {
@@ -245,6 +267,19 @@ struct Index {
     return this.getEffectiveWidth() >= 720;
   }
 
+  private isCompactHeight(): boolean {
+    return this.rootHeightVp > 0 && this.rootHeightVp < 420;
+  }
+
+  private getUpdateNotesMaxHeight(): number {
+    if (this.rootHeightVp <= 0) {
+      return 240;
+    }
+    const reserve = this.isCompactHeight() ? 205 : 245;
+    const avail = Math.round(this.rootHeightVp * 0.86) - reserve;
+    return Math.max(76, Math.min(300, avail));
+  }
+
   private syncTheme(): void {
     let dark = false;
     if (this.prefs.themeMode === 'dark') {
@@ -255,15 +290,17 @@ struct Index {
       dark = this.systemColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     }
     this.palette = dark ? DARK_PALETTE : LIGHT_PALETTE;
-    try {
-      window.getLastWindow(this.getHostContext()).then((win: window.Window) => {
-        win.setWindowSystemBarProperties({
-          statusBarContentColor: dark ? '#F0F6FC' : '#0F172A',
-          navigationBarContentColor: dark ? '#F0F6FC' : '#0F172A'
+    if (deviceInfo.deviceType !== '2in1') {
+      try {
+        window.getLastWindow(this.getHostContext()).then((win: window.Window) => {
+          win.setWindowSystemBarProperties({
+            statusBarContentColor: dark ? '#F0F6FC' : '#0F172A',
+            navigationBarContentColor: dark ? '#F0F6FC' : '#0F172A'
+          }).catch(() => {});
         }).catch(() => {});
-      }).catch(() => {});
-    } catch (e) {
-      // ignore
+      } catch (e) {
+        // ignore
+      }
     }
   }
 
@@ -271,13 +308,24 @@ struct Index {
     const nextLocale = resolveLocaleCode(this.prefs.languageMode, this.systemLanguage);
     this.resolvedLocale = nextLocale;
     this.strings = localeService.getStrings(nextLocale);
-    vpnBackgroundTask.setNoticeTitle(this.strings.noticeConnectedTitle);
+    if (this.prefs.noticeTitle !== this.strings.noticeConnectedTitle) {
+      const next = this.prefs.clone();
+      next.noticeTitle = this.strings.noticeConnectedTitle;
+      this.prefs = next;
+      storageService.savePreferences(next);
+    }
   }
 
   onBackPress(): boolean {
+    if (this.updateModalInfo !== null) {
+      this.updateModalInfo = null;
+      this.clearHover();
+      return true;
+    }
     if (this.vpnErrorReason.length > 0) {
       this.vpnErrorReason = '';
       this.vpnErrorDetail = '';
+      this.clearHover();
       return true;
     }
     if (this.activeTab === 'settings' && this.settingsSubPage.length > 0) {
@@ -315,52 +363,94 @@ struct Index {
     }
   }
 
+  private async fetchStatsWithRetry(attempts: number, delayMs: number): Promise<TrafficSnapshot | null> {
+    for (let i = 0; i < attempts; i++) {
+      const st = storageService.loadVpnState();
+      if (st.secret.length > 0) {
+        clashApiService.configure(
+          st.controllerHost,
+          st.controllerPort > 1024 ? st.controllerPort : DEFAULT_CONTROLLER_PORT,
+          st.secret
+        );
+      }
+      const stats = await clashApiService.fetchStats();
+      if (stats !== null && stats.running) {
+        return stats;
+      }
+      if (i + 1 < attempts) {
+        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    return null;
+  }
+
+  private createStoppedSnapshot(): TrafficSnapshot {
+    return {
+      running: false,
+      upNow: 0,
+      downNow: 0,
+      upTotal: 0,
+      downTotal: 0,
+      connections: 0,
+      memory: 0,
+      mode: this.currentMode,
+      uptimeSec: 0,
+      coreVersion: this.coreVersion
+    };
+  }
+
   private async syncRuntimeState(): Promise<void> {
+    if (this.isBusy) {
+      return;
+    }
     const vpnState = storageService.loadVpnState();
     clashApiService.configure(
       vpnState.controllerHost,
       vpnState.controllerPort > 1024 ? vpnState.controllerPort : DEFAULT_CONTROLLER_PORT,
       vpnState.secret
     );
-    if (!vpnState.running) {
-      this.isRunning = false;
-      vpnBackgroundTask.stop().catch(() => {});
-      this.snapshot = {
-        running: false,
-        upNow: 0,
-        downNow: 0,
-        upTotal: 0,
-        downTotal: 0,
-        connections: 0,
-        memory: 0,
-          mode: this.currentMode,
-          uptimeSec: 0,
-          coreVersion: this.coreVersion
-        };
-      return;
+    if (vpnState.running) {
+      const vpnNetUp = await this.hasOtherActiveVpn();
+      const stats = await this.fetchStatsWithRetry(vpnNetUp ? 5 : 3, 350);
+      if (stats !== null && stats.running) {
+        this.consecutiveStatsFails = 0;
+        this.isRunning = true;
+        this.currentMode = stats.mode;
+        this.snapshot = stats;
+        await vpnBackgroundTask.stopLegacyTask();
+        await this.refreshProxiesAndProviders();
+        return;
+      }
     }
-    const stats = await clashApiService.fetchStats();
-    if (stats !== null && stats.running) {
-      this.isRunning = true;
-      this.currentMode = stats.mode;
-      this.snapshot = stats;
-      vpnBackgroundTask.start(vpnState.activeProfileName, this.strings.noticeConnectedTitle).catch(() => {});
-      await this.refreshProxiesAndProviders();
-    } else {
-      this.isRunning = false;
-      storageService.saveVpnState({
-        running: false,
-        controllerHost: vpnState.controllerHost,
-        controllerPort: vpnState.controllerPort,
-        secret: '',
-        startedAt: 0,
-        activeProfileId: vpnState.activeProfileId,
-        activeProfileName: vpnState.activeProfileName,
-        mode: vpnState.mode,
-        error: vpnState.error
-      });
-      vpnBackgroundTask.stop().catch(() => {});
+
+    if (vpnState.desiredRunning === true && this.prefs.autoRestart === true && (Date.now() - this.lastAutoRecoverAt) > 15000) {
+      const otherVpn = await this.hasOtherActiveVpn();
+      if (!otherVpn) {
+        this.lastAutoRecoverAt = Date.now();
+        hilog.warn(DOMAIN, TAG, 'Detected unexpected VPN stop, auto-recovering tunnel...');
+        const recovered = await this.startVpnCore(true);
+        if (recovered) {
+          return;
+        }
+      }
     }
+
+    this.isRunning = false;
+    this.consecutiveStatsFails = 0;
+    this.snapshot = this.createStoppedSnapshot();
+    storageService.saveVpnState({
+      running: false,
+      controllerHost: vpnState.controllerHost,
+      controllerPort: vpnState.controllerPort,
+      secret: '',
+      startedAt: 0,
+      activeProfileId: vpnState.activeProfileId,
+      activeProfileName: vpnState.activeProfileName,
+      mode: vpnState.mode,
+      error: vpnState.error,
+      desiredRunning: false
+    });
+    vpnBackgroundTask.clearNotifications().catch(() => {});
   }
 
   private async pollTick(): Promise<void> {
@@ -375,6 +465,7 @@ struct Index {
       }
       const stats = await clashApiService.fetchStats();
       if (stats !== null && stats.running) {
+        this.consecutiveStatsFails = 0;
         const justStarted = !this.isRunning;
         this.isRunning = true;
         if (Date.now() >= this.modeSwitchLockUntil) {
@@ -410,7 +501,10 @@ struct Index {
           this.connections = await clashApiService.fetchConnections();
         }
       } else if (this.isRunning && !this.isBusy) {
-        this.isRunning = false;
+        this.consecutiveStatsFails++;
+        if (this.consecutiveStatsFails >= 3) {
+          await this.syncRuntimeState();
+        }
       }
     } finally {
       this.pollInFlight = false;
@@ -479,16 +573,48 @@ struct Index {
     return false;
   }
 
-  private showVpnStartError(rawDetail: string, otherVpnActive: boolean): void {
+  private async hasActiveNonVpnNetwork(): Promise<boolean> {
+    try {
+      const nets = await connection.getAllNets();
+      for (let i = 0; i < nets.length; i++) {
+        try {
+          const caps = await connection.getNetCapabilities(nets[i]);
+          if (caps.bearerTypes) {
+            for (let j = 0; j < caps.bearerTypes.length; j++) {
+              if (caps.bearerTypes[j] !== connection.NetBearType.BEARER_VPN) {
+                return true;
+              }
+            }
+          }
+        } catch (innerErr) {
+          // ignore per-net query failure
+        }
+      }
+      return false;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'hasActiveNonVpnNetwork check skipped: %{public}s', JSON.stringify(err));
+      return true;
+    }
+  }
+
+  private showVpnStartError(
+    rawDetail: string,
+    otherVpnBeforeStart: boolean,
+    extReportedRunning: boolean,
+    lastApiError: string,
+    hasNetwork: boolean
+  ): void {
     const lower = rawDetail.toLowerCase();
     let reason = this.strings.vpnErrUnknown;
+    let detail = rawDetail;
+
     if (lower.indexOf('2203002') >= 0 || lower.indexOf('exist already') >= 0 || lower.indexOf('already exist') >= 0) {
-      reason = this.strings.vpnErrConflict;
-    } else if (otherVpnActive && (rawDetail === 'TIMEOUT' || lower.indexOf('2203') >= 0 || lower.indexOf('tun') >= 0 || lower.indexOf('vpn') >= 0)) {
       reason = this.strings.vpnErrConflict;
     } else if (lower.indexOf('2203001') >= 0 || lower.indexOf('denied') >= 0 || lower.indexOf('cancel') >= 0 || lower.indexOf('reject') >= 0) {
       reason = this.strings.vpnErrDenied;
-    } else if (lower.indexOf('2200001') >= 0 || lower.indexOf('invalid parameter') >= 0) {
+    } else if (lower.indexOf('2200002') >= 0 || lower.indexOf('cannot connect to service') >= 0) {
+      reason = this.strings.vpnErrServiceUnavail;
+    } else if (lower.indexOf('2200001') >= 0 || lower.indexOf('2203004') >= 0 || lower.indexOf('invalid parameter') >= 0) {
       reason = this.strings.vpnErrInvalidParam;
     } else if (
       lower.indexOf('yaml') >= 0 ||
@@ -501,11 +627,26 @@ struct Index {
       lower.indexOf('proxy') >= 0
     ) {
       reason = this.strings.vpnErrCoreConfig;
-    } else if (rawDetail === 'TIMEOUT') {
-      reason = otherVpnActive ? this.strings.vpnErrConflict : this.strings.vpnErrTimeout;
+    } else if (rawDetail.length > 0) {
+      reason = this.strings.vpnErrUnknown;
+    } else if (extReportedRunning) {
+      reason = this.strings.vpnErrAppNetworkBlocked;
+      const ctrlPort = this.overrideSettings.controllerPort > 1024 ? this.overrideSettings.controllerPort : DEFAULT_CONTROLLER_PORT;
+      const errSuffix = lastApiError.length > 0 ? lastApiError : 'connection blocked';
+      detail = `Controller 127.0.0.1:${ctrlPort} unreachable (${errSuffix})`;
+    } else if (otherVpnBeforeStart) {
+      reason = this.strings.vpnErrConflict;
+      detail = 'Another BEARER_VPN interface was already active before starting tunnel';
+    } else if (!hasNetwork) {
+      reason = this.strings.vpnErrNoNetwork;
+      detail = 'No active WLAN/Cellular network interface detected';
+    } else {
+      reason = this.strings.vpnErrTimeout;
+      detail = lastApiError;
     }
+
     this.vpnErrorReason = reason;
-    this.vpnErrorDetail = rawDetail === 'TIMEOUT' ? '' : rawDetail;
+    this.vpnErrorDetail = detail;
   }
 
   private async handleToggleVpn(): Promise<void> {
@@ -520,24 +661,27 @@ struct Index {
     if (this.isRunning) {
       this.isBusy = true;
       try {
+        const prevState = storageService.loadVpnState();
+        storageService.saveVpnState({
+          running: prevState.running,
+          controllerHost: prevState.controllerHost,
+          controllerPort: prevState.controllerPort,
+          secret: prevState.secret,
+          startedAt: prevState.startedAt,
+          activeProfileId: prevState.activeProfileId,
+          activeProfileName: prevState.activeProfileName,
+          mode: prevState.mode,
+          error: '',
+          desiredRunning: false
+        });
         await vpnExtension.stopVpnExtensionAbility(want);
-        await vpnBackgroundTask.stop();
+        await vpnBackgroundTask.clearNotifications();
+        this.consecutiveStatsFails = 0;
         this.isRunning = false;
         this.groups = [];
         this.nodeMap = {};
         this.connections = [];
-        this.snapshot = {
-          running: false,
-          upNow: 0,
-          downNow: 0,
-          upTotal: 0,
-          downTotal: 0,
-          connections: 0,
-          memory: 0,
-          mode: this.currentMode,
-          uptimeSec: 0,
-          coreVersion: this.coreVersion
-        };
+        this.snapshot = this.createStoppedSnapshot();
       } catch (err) {
         const msg = err instanceof Error ? err.message : JSON.stringify(err);
         showToast(this.getUIContext(), msg);
@@ -547,23 +691,41 @@ struct Index {
       return;
     }
 
+    await this.startVpnCore(false);
+  }
+
+  private async startVpnCore(silent: boolean): Promise<boolean> {
+    if (this.isBusy) {
+      return false;
+    }
     const activeProf = this.getActiveProfile();
     if (activeProf === null) {
-      showToast(this.getUIContext(), this.strings.pleaseSelectProfile);
-      this.activeTab = 'profiles';
-      return;
+      if (!silent) {
+        showToast(this.getUIContext(), this.strings.pleaseSelectProfile);
+        this.activeTab = 'profiles';
+      }
+      return false;
     }
+
+    const want: Want = {
+      bundleName: APP_BUNDLE_NAME,
+      abilityName: 'ClashVpnExtAbility'
+    };
 
     this.vpnErrorReason = '';
     this.vpnErrorDetail = '';
     this.isBusy = true;
+    const otherVpnBeforeStart = await this.hasOtherActiveVpn();
     try {
       const check = await profileService.validateYamlFileAsync(activeProf.filePath);
       if (!check.ok) {
-        this.showVpnStartError(check.error, false);
-        return;
+        if (!silent) {
+          this.showVpnStartError(check.error, otherVpnBeforeStart, false, '', true);
+        }
+        return false;
       }
       await notificationService.ensurePermission(this.getHostContext());
+      await vpnBackgroundTask.clearNotifications();
       storageService.saveVpnState({
         running: false,
         controllerHost: '127.0.0.1',
@@ -573,12 +735,16 @@ struct Index {
         activeProfileId: activeProf.id,
         activeProfileName: activeProf.name,
         mode: this.currentMode,
-        error: ''
+        error: '',
+        desiredRunning: false
       });
       await vpnExtension.startVpnExtensionAbility(want);
 
       let started = false;
       let errMsg = '';
+      let extReportedRunning = false;
+      let apiFailCountAfterRunning = 0;
+      let lastApiError = '';
       for (let attempt = 0; attempt < 20; attempt++) {
         await new Promise<void>((resolve) => setTimeout(resolve, 400));
         const st = storageService.loadVpnState();
@@ -587,29 +753,55 @@ struct Index {
           break;
         }
         if (st.running) {
+          extReportedRunning = true;
           clashApiService.configure(st.controllerHost, st.controllerPort, st.secret);
           const stats = await clashApiService.fetchStats();
           if (stats !== null && stats.running) {
             started = true;
+            this.consecutiveStatsFails = 0;
             this.isRunning = true;
             this.currentMode = stats.mode;
             this.snapshot = stats;
-            await vpnBackgroundTask.start(activeProf.name, this.strings.noticeConnectedTitle);
             await this.refreshProxiesAndProviders();
+            break;
+          }
+          lastApiError = clashApiService.getLastError();
+          apiFailCountAfterRunning++;
+          if (apiFailCountAfterRunning >= 5) {
             break;
           }
         }
       }
       if (!started) {
         await vpnExtension.stopVpnExtensionAbility(want).catch(() => {});
-        const otherVpn = await this.hasOtherActiveVpn();
-        this.showVpnStartError(errMsg.length > 0 ? errMsg : 'TIMEOUT', otherVpn);
+        await vpnBackgroundTask.clearNotifications();
+        storageService.saveVpnState({
+          running: false,
+          controllerHost: '127.0.0.1',
+          controllerPort: this.overrideSettings.controllerPort,
+          secret: '',
+          startedAt: 0,
+          activeProfileId: activeProf.id,
+          activeProfileName: activeProf.name,
+          mode: this.currentMode,
+          error: errMsg,
+          desiredRunning: false
+        });
+        if (!silent) {
+          const hasNetwork = await this.hasActiveNonVpnNetwork();
+          this.showVpnStartError(errMsg, otherVpnBeforeStart, extReportedRunning, lastApiError, hasNetwork);
+        }
+        return false;
       }
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : JSON.stringify(err);
       hilog.error(DOMAIN, TAG, 'startVpnExtensionAbility failed: %{public}s', msg);
-      const otherVpn = await this.hasOtherActiveVpn();
-      this.showVpnStartError(msg, otherVpn);
+      if (!silent) {
+        const hasNetwork = await this.hasActiveNonVpnNetwork();
+        this.showVpnStartError(msg, otherVpnBeforeStart, false, '', hasNetwork);
+      }
+      return false;
     } finally {
       this.isBusy = false;
     }
@@ -999,7 +1191,118 @@ struct Index {
     }
   }
 
+  private handleHover(key: string, isHover: boolean): void {
+    const next: string[] = [];
+    for (let i = 0; i < this.hoverStack.length; i++) {
+      if (this.hoverStack[i] !== key) {
+        next.push(this.hoverStack[i]);
+      }
+    }
+    if (isHover) {
+      next.push(key);
+    }
+    this.hoverStack = next;
+    this.hoveredKey = next.length > 0 ? next[next.length - 1] : '';
+  }
+
+  private clearHover(): void {
+    if (this.hoverStack.length > 0 || this.hoveredKey.length > 0) {
+      this.hoverStack = [];
+      this.hoveredKey = '';
+    }
+  }
+
+  private resolveBg(
+    key: string,
+    normalBg: ResourceColor,
+    hoverBg: ResourceColor,
+    pressedBg: ResourceColor
+  ): ResourceColor {
+    if (this.pressedKey === key) {
+      return pressedBg;
+    }
+    if (this.hoveredKey === key) {
+      return hoverBg;
+    }
+    return normalBg;
+  }
+
+  private async resolveLocalUpdateProxy(): Promise<UpdateProxyConfig | undefined> {
+    if (!this.isRunning) {
+      return undefined;
+    }
+    let port = await clashApiService.fetchLocalProxyPort();
+    if (port <= 0) {
+      if (this.overrideSettings.mixedPort > 0) {
+        port = this.overrideSettings.mixedPort;
+      } else if (this.overrideSettings.httpPort > 0) {
+        port = this.overrideSettings.httpPort;
+      } else {
+        port = 7890;
+      }
+    }
+    let username: string | undefined = undefined;
+    let password: string | undefined = undefined;
+    const authRaw = this.overrideSettings.authentication.trim();
+    if (authRaw.length > 0) {
+      const entries = authRaw.split(/[\r\n,]+/);
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i].trim();
+        if (entry.length === 0) {
+          continue;
+        }
+        const colonIdx = entry.indexOf(':');
+        if (colonIdx > 0 && colonIdx < entry.length - 1) {
+          username = entry.substring(0, colonIdx);
+          password = entry.substring(colonIdx + 1);
+        }
+        break;
+      }
+    }
+    const cfg: UpdateProxyConfig = {
+      host: '127.0.0.1',
+      port: port,
+      username: username,
+      password: password
+    };
+    return cfg;
+  }
+
+  private async handleCheckUpdate(silent: boolean): Promise<void> {
+    if (this.isCheckingUpdate) {
+      return;
+    }
+    this.isCheckingUpdate = true;
+    try {
+      const localProxy = await this.resolveLocalUpdateProxy();
+      const res = await updateService.checkForUpdates(localProxy);
+      if (!res.success) {
+        if (!silent) {
+          const msg = res.errorMessage.length > 0
+            ? `${this.strings.updateCheckFailed} (${res.errorMessage})`
+            : this.strings.updateCheckFailed;
+          showToast(this.getUIContext(), msg);
+        }
+        return;
+      }
+      if (res.hasUpdate) {
+        this.latestVersionFound = res.latestVersion;
+        if (!silent) {
+          this.updateModalInfo = res;
+        }
+      } else {
+        this.latestVersionFound = '';
+        if (!silent) {
+          showToast(this.getUIContext(), `${this.strings.updateAlreadyLatest} (v${res.currentVersion})`);
+        }
+      }
+    } finally {
+      this.isCheckingUpdate = false;
+    }
+  }
+
   private toggleNavRail(): void {
+    this.clearHover();
     const next = this.prefs.clone();
     next.railCollapsed = !next.railCollapsed;
     storageService.savePreferences(next);
@@ -1010,243 +1313,322 @@ struct Index {
 
   @Builder
   buildNavRail() {
-    Column() {
-      if (this.prefs.railCollapsed) {
-        Column({ space: 10 }) {
-          Image($r('app.media.startIcon'))
-            .width(36)
-            .height(36)
-            .borderRadius(10)
-            .clip(true)
-            .objectFit(ImageFit.Cover)
+    Scroll() {
+      Column() {
+        Column() {
+          if (this.prefs.railCollapsed) {
+            Column({ space: 10 }) {
+              Image($r('app.media.startIcon'))
+                .width(36)
+                .height(36)
+                .borderRadius(10)
+                .clip(true)
+                .objectFit(ImageFit.Cover)
 
-          Row() {
-            Image($r('app.media.ic_sidebar_expand'))
-              .width(18)
-              .height(18)
-              .fillColor(this.palette.textSecondary)
+              Row() {
+                Image($r('app.media.ic_sidebar_expand'))
+                  .width(18)
+                  .height(18)
+                  .fillColor(this.palette.textSecondary)
+              }
+              .width(38)
+              .height(30)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(9)
+              .backgroundColor(this.resolveBg('rail_expand', this.palette.bgElevated, this.palette.bgHover, this.palette.bgPressed))
+              .border({ width: 1, color: this.hoveredKey === 'rail_expand' ? this.palette.borderHover : this.palette.border })
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover('rail_expand', isHover);
+              })
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch('rail_expand', ev);
+              })
+              .onClick(() => {
+                this.toggleNavRail();
+              })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Center)
+            .padding({
+              top: this.isCompactHeight() ? 10 : Math.max(16, this.statusBarHeight + 8),
+              bottom: this.isCompactHeight() ? 10 : 16
+            })
+          } else {
+            Row({ space: 10 }) {
+              Image($r('app.media.startIcon'))
+                .width(36)
+                .height(36)
+                .borderRadius(10)
+                .clip(true)
+                .objectFit(ImageFit.Cover)
+
+              Column({ space: 1 }) {
+                Text(this.strings.appName)
+                  .fontSize(this.sz(16))
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.palette.textPrimary)
+                  .maxLines(1)
+                Text('HarmonyOS NEXT')
+                  .fontSize(this.sz(11))
+                  .fontColor(this.palette.textMuted)
+                  .maxLines(1)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Row() {
+                Image($r('app.media.ic_sidebar_collapse'))
+                  .width(18)
+                  .height(18)
+                  .fillColor(this.palette.textSecondary)
+              }
+              .width(32)
+              .height(32)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(9)
+              .backgroundColor(this.resolveBg('rail_collapse', this.palette.bgElevated, this.palette.bgHover, this.palette.bgPressed))
+              .border({ width: 1, color: this.hoveredKey === 'rail_collapse' ? this.palette.borderHover : this.palette.border })
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover('rail_collapse', isHover);
+              })
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch('rail_collapse', ev);
+              })
+              .onClick(() => {
+                this.toggleNavRail();
+              })
+            }
+            .width('100%')
+            .padding({
+              left: 14,
+              right: 12,
+              top: this.isCompactHeight() ? 10 : Math.max(16, this.statusBarHeight + 8),
+              bottom: this.isCompactHeight() ? 10 : 20
+            })
           }
-          .width(38)
-          .height(30)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(9)
-          .backgroundColor(this.pressedKey === 'rail_expand' ? this.palette.bgPressed : this.palette.bgElevated)
-          .border({ width: 1, color: this.palette.border })
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('rail_expand', ev);
-          })
-          .onClick(() => {
-            this.toggleNavRail();
-          })
+
+          Column({ space: this.isCompactHeight() ? 4 : 6 }) {
+            ForEach(['dashboard', 'proxies', 'profiles', 'logs', 'settings'], (tab: string) => {
+              Row({ space: this.prefs.railCollapsed ? 0 : 12 }) {
+                Stack({ alignContent: Alignment.TopEnd }) {
+                  Image(this.getNavIconResource(tab as NavTab, this.activeTab === tab))
+                    .width(this.prefs.railCollapsed ? 22 : 20)
+                    .height(this.prefs.railCollapsed ? 22 : 20)
+                    .fillColor(this.activeTab === tab ? this.palette.accent : this.palette.textSecondary)
+
+                  if (tab === 'settings' && this.latestVersionFound.length > 0) {
+                    Column()
+                      .width(7)
+                      .height(7)
+                      .borderRadius(3.5)
+                      .backgroundColor(this.palette.danger)
+                      .margin({ top: -2, right: -3 })
+                  }
+                }
+
+                if (!this.prefs.railCollapsed) {
+                  Text(this.getNavLabel(tab as NavTab))
+                    .fontSize(this.sz(14.5))
+                    .fontWeight(this.activeTab === tab ? 600 : FontWeight.Medium)
+                    .fontColor(this.activeTab === tab ? this.palette.accent : this.palette.textPrimary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                }
+              }
+              .width(this.prefs.railCollapsed ? 48 : '100%')
+              .height(this.isCompactHeight() ? 38 : 44)
+              .justifyContent(this.prefs.railCollapsed ? FlexAlign.Center : FlexAlign.Start)
+              .padding(this.prefs.railCollapsed ? 0 : { left: 14, right: 12 })
+              .borderRadius(12)
+              .backgroundColor(
+                this.resolveBg(
+                  `rail_tab_${tab}`,
+                  this.activeTab === tab ? this.palette.bgChipActive : Color.Transparent,
+                  this.activeTab === tab ? this.palette.bgChipActiveHover : this.palette.bgHover,
+                  this.palette.bgPressed
+                )
+              )
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover(`rail_tab_${tab}`, isHover);
+              })
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch(`rail_tab_${tab}`, ev);
+              })
+              .onClick(() => {
+                this.clearHover();
+                if (tab === 'settings') {
+                  this.settingsSubPage = '';
+                }
+                this.activeTab = tab as NavTab;
+                if (tab === 'proxies' && this.isRunning) {
+                  this.refreshProxiesAndProviders();
+                }
+              })
+            }, (tab: string) => `${tab}_${this.activeTab === tab}_${this.prefs.railCollapsed}_${tab === 'settings' && this.latestVersionFound.length > 0}`)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+          .padding({ left: 10, right: 10 })
+        }
+        .width('100%')
+
+        Column() {
+          if (this.prefs.railCollapsed) {
+            Stack({ alignContent: Alignment.TopEnd }) {
+              Row() {
+                if (this.isBusy) {
+                  LoadingProgress().width(20).height(20).color(this.palette.accent)
+                } else {
+                  Image($r('app.media.ic_nav_power'))
+                    .width(20)
+                    .height(20)
+                    .fillColor(this.isRunning ? this.palette.success : this.palette.textSecondary)
+                }
+              }
+              .width(46)
+              .height(46)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor(
+                this.resolveBg(
+                  'rail_vpn_collapsed',
+                  this.isRunning ? this.palette.bgChipActive : this.palette.bgElevated,
+                  this.isRunning ? this.palette.bgChipActiveHover : this.palette.bgHover,
+                  this.palette.bgPressed
+                )
+              )
+              .border({
+                width: 1,
+                color: this.isRunning
+                  ? this.palette.borderActive
+                  : (this.hoveredKey === 'rail_vpn_collapsed' ? this.palette.borderHover : this.palette.border)
+              })
+
+              if (!this.isBusy) {
+                Column()
+                  .width(8)
+                  .height(8)
+                  .borderRadius(4)
+                  .backgroundColor(this.isRunning ? this.palette.success : this.palette.textMuted)
+                  .margin({ top: 5, right: 5 })
+              }
+            }
+            .margin({ top: 12, bottom: this.isCompactHeight() ? 10 : Math.max(16, this.navBarHeight + 10) })
+            .enabled(!this.isBusy)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              if (!this.isBusy) {
+                this.handleHover('rail_vpn_collapsed', isHover);
+              }
+            })
+            .onTouch((ev: TouchEvent) => {
+              if (!this.isBusy) {
+                this.handleTouch('rail_vpn_collapsed', ev);
+              }
+            })
+            .onClick(() => {
+              this.handleToggleVpn();
+            })
+          } else {
+            Column({ space: 6 }) {
+              Row({ space: 8 }) {
+                if (this.isBusy) {
+                  LoadingProgress().width(12).height(12).color(this.palette.accent)
+                } else {
+                  Column()
+                    .width(8)
+                    .height(8)
+                    .borderRadius(4)
+                    .backgroundColor(this.isRunning ? this.palette.success : this.palette.textMuted)
+                }
+                Text(this.isRunning ? this.strings.statusRunning : this.strings.statusStopped)
+                  .fontSize(this.sz(12.5))
+                  .fontWeight(600)
+                  .fontColor(this.palette.textPrimary)
+                  .layoutWeight(1)
+
+                Row() {
+                  Text(this.isRunning ? '■' : '▶')
+                    .fontSize(this.sz(10))
+                    .fontColor(this.isRunning ? this.palette.danger : this.palette.accent)
+                }
+                .width(24)
+                .height(24)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(8)
+                .backgroundColor(this.isRunning ? this.palette.bgDangerSoft : this.palette.bgChipActive)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+
+              if (this.isRunning) {
+                Text(`↓ ${formatSpeed(this.snapshot.downNow)} · ↑ ${formatSpeed(this.snapshot.upNow)}`)
+                  .fontSize(this.sz(11.5))
+                  .fontColor(this.palette.textSecondary)
+                  .maxLines(1)
+                  .alignSelf(ItemAlign.Start)
+              } else {
+                Text(this.strings.tapToStartVpn)
+                  .fontSize(this.sz(11))
+                  .fontColor(this.palette.accent)
+                  .maxLines(1)
+                  .alignSelf(ItemAlign.Start)
+              }
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(14)
+            .backgroundColor(
+              this.resolveBg(
+                'rail_vpn_expanded',
+                this.isRunning ? this.palette.bgChipActive : this.palette.bgElevated,
+                this.isRunning ? this.palette.bgChipActiveHover : this.palette.bgHover,
+                this.palette.bgPressed
+              )
+            )
+            .border({
+              width: 1,
+              color: this.isRunning
+                ? this.palette.borderActive
+                : (this.hoveredKey === 'rail_vpn_expanded' ? this.palette.borderHover : this.palette.border)
+            })
+            .enabled(!this.isBusy)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              if (!this.isBusy) {
+                this.handleHover('rail_vpn_expanded', isHover);
+              }
+            })
+            .onTouch((ev: TouchEvent) => {
+              if (!this.isBusy) {
+                this.handleTouch('rail_vpn_expanded', ev);
+              }
+            })
+            .onClick(() => {
+              this.handleToggleVpn();
+            })
+          }
         }
         .width('100%')
         .alignItems(HorizontalAlign.Center)
-        .padding({ top: Math.max(16, this.statusBarHeight + 8), bottom: 16 })
-      } else {
-        Row({ space: 10 }) {
-          Image($r('app.media.startIcon'))
-            .width(36)
-            .height(36)
-            .borderRadius(10)
-            .clip(true)
-            .objectFit(ImageFit.Cover)
-
-          Column({ space: 1 }) {
-            Text(this.strings.appName)
-              .fontSize(this.sz(16))
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.palette.textPrimary)
-              .maxLines(1)
-            Text('HarmonyOS NEXT')
-              .fontSize(this.sz(11))
-              .fontColor(this.palette.textMuted)
-              .maxLines(1)
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          Row() {
-            Image($r('app.media.ic_sidebar_collapse'))
-              .width(18)
-              .height(18)
-              .fillColor(this.palette.textSecondary)
-          }
-          .width(32)
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(9)
-          .backgroundColor(this.pressedKey === 'rail_collapse' ? this.palette.bgPressed : this.palette.bgElevated)
-          .border({ width: 1, color: this.palette.border })
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('rail_collapse', ev);
-          })
-          .onClick(() => {
-            this.toggleNavRail();
-          })
-        }
-        .width('100%')
-        .padding({ left: 14, right: 12, top: Math.max(16, this.statusBarHeight + 8), bottom: 20 })
-      }
-
-      Column({ space: 6 }) {
-        ForEach(['dashboard', 'proxies', 'profiles', 'logs', 'settings'], (tab: string) => {
-          Row({ space: this.prefs.railCollapsed ? 0 : 12 }) {
-            Image(this.getNavIconResource(tab as NavTab, this.activeTab === tab))
-              .width(this.prefs.railCollapsed ? 22 : 20)
-              .height(this.prefs.railCollapsed ? 22 : 20)
-              .fillColor(this.activeTab === tab ? this.palette.accent : this.palette.textSecondary)
-
-            if (!this.prefs.railCollapsed) {
-              Text(this.getNavLabel(tab as NavTab))
-                .fontSize(this.sz(14.5))
-                .fontWeight(this.activeTab === tab ? 600 : FontWeight.Medium)
-                .fontColor(this.activeTab === tab ? this.palette.accent : this.palette.textPrimary)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-            }
-          }
-          .width(this.prefs.railCollapsed ? 48 : '100%')
-          .height(44)
-          .justifyContent(this.prefs.railCollapsed ? FlexAlign.Center : FlexAlign.Start)
-          .padding(this.prefs.railCollapsed ? 0 : { left: 14, right: 12 })
-          .borderRadius(12)
-          .backgroundColor(
-            this.pressedKey === `rail_tab_${tab}`
-              ? this.palette.bgPressed
-              : (this.activeTab === tab ? this.palette.bgChipActive : Color.Transparent)
-          )
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch(`rail_tab_${tab}`, ev);
-          })
-          .onClick(() => {
-            if (tab === 'settings') {
-              this.settingsSubPage = '';
-            }
-            this.activeTab = tab as NavTab;
-            if (tab === 'proxies' && this.isRunning) {
-              this.refreshProxiesAndProviders();
-            }
-          })
-        }, (tab: string) => `${tab}_${this.activeTab === tab}_${this.prefs.railCollapsed}`)
+        .padding(
+          this.prefs.railCollapsed
+            ? 0
+            : { left: 12, right: 12, top: 12, bottom: this.isCompactHeight() ? 10 : Math.max(16, this.navBarHeight + 10) }
+        )
       }
       .width('100%')
-      .alignItems(HorizontalAlign.Center)
-      .padding({ left: 10, right: 10 })
-
-      Blank()
-
-      if (this.prefs.railCollapsed) {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          Row() {
-            if (this.isBusy) {
-              LoadingProgress().width(20).height(20).color(this.palette.accent)
-            } else {
-              Image($r('app.media.ic_nav_power'))
-                .width(20)
-                .height(20)
-                .fillColor(this.isRunning ? this.palette.success : this.palette.textSecondary)
-            }
-          }
-          .width(46)
-          .height(46)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(14)
-          .backgroundColor(
-            this.pressedKey === 'rail_vpn_collapsed'
-              ? this.palette.bgPressed
-              : (this.isRunning ? this.palette.bgChipActive : this.palette.bgElevated)
-          )
-          .border({ width: 1, color: this.isRunning ? this.palette.borderActive : this.palette.border })
-
-          if (!this.isBusy) {
-            Column()
-              .width(8)
-              .height(8)
-              .borderRadius(4)
-              .backgroundColor(this.isRunning ? this.palette.success : this.palette.textMuted)
-              .margin({ top: 5, right: 5 })
-          }
-        }
-        .margin({ bottom: Math.max(16, this.navBarHeight + 10) })
-        .enabled(!this.isBusy)
-        .onTouch((ev: TouchEvent) => {
-          if (!this.isBusy) {
-            this.handleTouch('rail_vpn_collapsed', ev);
-          }
-        })
-        .onClick(() => {
-          this.handleToggleVpn();
-        })
-      } else {
-        Column({ space: 6 }) {
-          Row({ space: 8 }) {
-            if (this.isBusy) {
-              LoadingProgress().width(12).height(12).color(this.palette.accent)
-            } else {
-              Column()
-                .width(8)
-                .height(8)
-                .borderRadius(4)
-                .backgroundColor(this.isRunning ? this.palette.success : this.palette.textMuted)
-            }
-            Text(this.isRunning ? this.strings.statusRunning : this.strings.statusStopped)
-              .fontSize(this.sz(12.5))
-              .fontWeight(600)
-              .fontColor(this.palette.textPrimary)
-              .layoutWeight(1)
-
-            Row() {
-              Text(this.isRunning ? '■' : '▶')
-                .fontSize(this.sz(10))
-                .fontColor(this.isRunning ? this.palette.danger : this.palette.accent)
-            }
-            .width(24)
-            .height(24)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(8)
-            .backgroundColor(this.isRunning ? this.palette.bgDangerSoft : this.palette.bgChipActive)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          if (this.isRunning) {
-            Text(`↓ ${formatSpeed(this.snapshot.downNow)} · ↑ ${formatSpeed(this.snapshot.upNow)}`)
-              .fontSize(this.sz(11.5))
-              .fontColor(this.palette.textSecondary)
-              .maxLines(1)
-              .alignSelf(ItemAlign.Start)
-          } else {
-            Text(this.strings.tapToStartVpn)
-              .fontSize(this.sz(11))
-              .fontColor(this.palette.accent)
-              .maxLines(1)
-              .alignSelf(ItemAlign.Start)
-          }
-        }
-        .width('100%')
-        .padding(12)
-        .margin({ left: 12, right: 12, bottom: Math.max(16, this.navBarHeight + 10) })
-        .borderRadius(14)
-        .backgroundColor(
-          this.pressedKey === 'rail_vpn_expanded'
-            ? this.palette.bgPressed
-            : (this.isRunning ? this.palette.bgChipActive : this.palette.bgElevated)
-        )
-        .border({ width: 1, color: this.isRunning ? this.palette.borderActive : this.palette.border })
-        .enabled(!this.isBusy)
-        .onTouch((ev: TouchEvent) => {
-          if (!this.isBusy) {
-            this.handleTouch('rail_vpn_expanded', ev);
-          }
-        })
-        .onClick(() => {
-          this.handleToggleVpn();
-        })
-      }
+      .constraintSize({ minHeight: '100%' })
+      .justifyContent(FlexAlign.SpaceBetween)
     }
     .width(this.prefs.railCollapsed ? 72 : 228)
     .height('100%')
+    .align(Alignment.Top)
+    .scrollBar(BarState.Auto)
     .backgroundColor(this.palette.bgRail)
     .border({ width: { right: 1 }, color: this.palette.divider })
   }
@@ -1256,10 +1638,21 @@ struct Index {
     Row() {
       ForEach(['dashboard', 'proxies', 'profiles', 'logs', 'settings'], (tab: string) => {
         Column({ space: 3 }) {
-          Image(this.getNavIconResource(tab as NavTab, this.activeTab === tab))
-            .width(21)
-            .height(21)
-            .fillColor(this.activeTab === tab ? this.palette.accent : this.palette.textMuted)
+          Stack({ alignContent: Alignment.TopEnd }) {
+            Image(this.getNavIconResource(tab as NavTab, this.activeTab === tab))
+              .width(21)
+              .height(21)
+              .fillColor(this.activeTab === tab ? this.palette.accent : this.palette.textMuted)
+
+            if (tab === 'settings' && this.latestVersionFound.length > 0) {
+              Column()
+                .width(7)
+                .height(7)
+                .borderRadius(3.5)
+                .backgroundColor(this.palette.danger)
+                .margin({ top: -2, right: -3 })
+            }
+          }
           Text(this.getNavLabel(tab as NavTab))
             .fontSize(11)
             .fontWeight(this.activeTab === tab ? 600 : FontWeight.Normal)
@@ -1270,11 +1663,16 @@ struct Index {
         .justifyContent(FlexAlign.Center)
         .borderRadius(10)
         .margin({ left: 4, right: 4, top: 3, bottom: 3 })
-        .backgroundColor(this.pressedKey === `bottom_tab_${tab}` ? this.palette.bgPressed : Color.Transparent)
+        .backgroundColor(this.resolveBg(`bottom_tab_${tab}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover(`bottom_tab_${tab}`, isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch(`bottom_tab_${tab}`, ev);
         })
         .onClick(() => {
+          this.clearHover();
           if (tab === 'settings') {
             this.settingsSubPage = '';
           }
@@ -1283,7 +1681,7 @@ struct Index {
             this.refreshProxiesAndProviders();
           }
         })
-      }, (tab: string) => `${tab}_${this.activeTab === tab}`)
+      }, (tab: string) => `${tab}_${this.activeTab === tab}_${tab === 'settings' && this.latestVersionFound.length > 0}`)
     }
     .width('100%')
     .padding({ bottom: Math.max(6, this.navBarHeight) })
@@ -1328,12 +1726,26 @@ struct Index {
           .padding({ left: 10, right: 10, top: 5, bottom: 5 })
           .borderRadius(14)
           .backgroundColor(
-            this.pressedKey === 'top_vpn_pill'
-              ? this.palette.bgPressed
-              : (this.isRunning ? this.palette.bgChipActive : this.palette.bgCard)
+            this.resolveBg(
+              'top_vpn_pill',
+              this.isRunning ? this.palette.bgChipActive : this.palette.bgCard,
+              this.isRunning ? this.palette.bgChipActiveHover : this.palette.bgHover,
+              this.palette.bgPressed
+            )
           )
-          .border({ width: 1, color: this.isRunning ? this.palette.borderActive : this.palette.border })
+          .border({
+            width: 1,
+            color: this.isRunning
+              ? this.palette.borderActive
+              : (this.hoveredKey === 'top_vpn_pill' ? this.palette.borderHover : this.palette.border)
+          })
           .enabled(!this.isBusy)
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            if (!this.isBusy) {
+              this.handleHover('top_vpn_pill', isHover);
+            }
+          })
           .onTouch((ev: TouchEvent) => {
             if (!this.isBusy) {
               this.handleTouch('top_vpn_pill', ev);
@@ -1346,7 +1758,7 @@ struct Index {
         .width('100%')
         .padding({ left: 16, right: 16, top: Math.max(8, this.statusBarHeight), bottom: 4 })
       } else {
-        Column().height(Math.max(8, this.statusBarHeight))
+        Column().height(this.isCompactHeight() ? 4 : Math.max(8, this.statusBarHeight))
       }
 
       Column() {
@@ -1504,6 +1916,10 @@ struct Index {
             strings: this.strings,
             onTogglePause: () => {
               this.logsPaused = !this.logsPaused;
+              const next = this.prefs.clone();
+              next.logsPaused = this.logsPaused;
+              this.prefs = next;
+              storageService.savePreferences(next);
             },
             onClearLogs: () => {
               this.logs = [];
@@ -1533,6 +1949,8 @@ struct Index {
             subPage: $settingsSubPage,
             isRunning: this.isRunning,
             coreVersion: this.coreVersion,
+            isCheckingUpdate: this.isCheckingUpdate,
+            latestVersionFound: this.latestVersionFound,
             prefs: this.prefs,
             netSettings: this.netSettings,
             overrideSettings: this.overrideSettings,
@@ -1545,7 +1963,6 @@ struct Index {
             onUpdatePrefs: (next: AppPreferences) => {
               this.prefs = next;
               storageService.savePreferences(next);
-              vpnBackgroundTask.setShowTraffic(next.showTrafficInNotice);
               this.syncTheme();
               this.syncLocale();
             },
@@ -1578,6 +1995,9 @@ struct Index {
                   showToast(this.getUIContext(), `${this.strings.importedGeoToast}${fileName}`);
                 }
               });
+            },
+            onCheckUpdate: () => {
+              this.handleCheckUpdate(false);
             }
           })
         }
@@ -1600,23 +2020,124 @@ struct Index {
         .onClick(() => {
           this.vpnErrorReason = '';
           this.vpnErrorDetail = '';
+          this.clearHover();
         })
 
-      Column({ space: 14 }) {
+      Column() {
+        Scroll() {
+          Column({ space: 14 }) {
+            Row({ space: 10 }) {
+              Row() {
+                Text('!')
+                  .fontSize(this.sz(16))
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.palette.danger)
+              }
+              .width(32)
+              .height(32)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(16)
+              .backgroundColor(this.palette.bgDangerSoft)
+
+              Text(this.strings.vpnStartFailTitle)
+                .fontSize(this.sz(17))
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette.textPrimary)
+                .layoutWeight(1)
+            }
+            .width('100%')
+
+            Text(this.vpnErrorReason)
+              .fontSize(this.sz(14))
+              .lineHeight(this.sz(20))
+              .fontColor(this.palette.textSecondary)
+              .alignSelf(ItemAlign.Start)
+
+            if (this.vpnErrorDetail.length > 0) {
+              Column({ space: 4 }) {
+                Text(this.strings.vpnErrDetailLabel)
+                  .fontSize(this.sz(11.5))
+                  .fontWeight(600)
+                  .fontColor(this.palette.textMuted)
+                Text(this.vpnErrorDetail)
+                  .fontSize(this.sz(11.5))
+                  .fontColor(this.palette.textMuted)
+                  .maxLines(4)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .width('100%')
+              .padding(10)
+              .borderRadius(10)
+              .backgroundColor(this.palette.bgInput)
+            }
+
+            Button(this.strings.gotItBtn)
+              .width('100%')
+              .height(42)
+              .fontSize(this.sz(14.5))
+              .fontWeight(600)
+              .fontColor('#FFFFFF')
+              .backgroundColor(this.resolveBg('vpn_err_ok', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
+              .borderRadius(12)
+              .stateEffect(false)
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover('vpn_err_ok', isHover);
+              })
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch('vpn_err_ok', ev);
+              })
+              .onClick(() => {
+                this.vpnErrorReason = '';
+                this.vpnErrorDetail = '';
+                this.clearHover();
+              })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
+      }
+      .width('88%')
+      .constraintSize({ maxWidth: 400, maxHeight: '88%' })
+      .padding(20)
+      .borderRadius(20)
+      .backgroundColor(this.palette.bgCard)
+      .border({ width: 1, color: this.palette.border })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  buildUpdateModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.palette.bgOverlay)
+        .onClick(() => {
+          this.updateModalInfo = null;
+          this.clearHover();
+        })
+
+      Column({ space: this.isCompactHeight() ? 10 : 14 }) {
         Row({ space: 10 }) {
           Row() {
-            Text('!')
+            Text('↑')
               .fontSize(this.sz(16))
               .fontWeight(FontWeight.Bold)
-              .fontColor(this.palette.danger)
+              .fontColor(this.palette.accent)
           }
-          .width(32)
-          .height(32)
+          .width(34)
+          .height(34)
           .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor(this.palette.bgDangerSoft)
+          .borderRadius(17)
+          .backgroundColor(this.palette.bgChipActive)
 
-          Text(this.strings.vpnStartFailTitle)
+          Text(this.strings.updateAvailableTitle)
             .fontSize(this.sz(17))
             .fontWeight(FontWeight.Bold)
             .fontColor(this.palette.textPrimary)
@@ -1624,51 +2145,126 @@ struct Index {
         }
         .width('100%')
 
-        Text(this.vpnErrorReason)
-          .fontSize(this.sz(14))
-          .lineHeight(this.sz(20))
-          .fontColor(this.palette.textSecondary)
-          .alignSelf(ItemAlign.Start)
-
-        if (this.vpnErrorDetail.length > 0) {
-          Column({ space: 4 }) {
-            Text(this.strings.vpnErrDetailLabel)
-              .fontSize(this.sz(11.5))
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text(this.strings.updateCurrentVersionLabel)
+              .fontSize(this.sz(11))
+              .fontColor(this.palette.textMuted)
+            Text(`v${this.updateModalInfo?.currentVersion ?? APP_VERSION_NAME}`)
+              .fontSize(this.sz(14))
               .fontWeight(600)
-              .fontColor(this.palette.textMuted)
-            Text(this.vpnErrorDetail)
-              .fontSize(this.sz(11.5))
-              .fontColor(this.palette.textMuted)
-              .maxLines(4)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontColor(this.palette.textSecondary)
           }
           .alignItems(HorizontalAlign.Start)
-          .width('100%')
+          .layoutWeight(1)
           .padding(10)
           .borderRadius(10)
           .backgroundColor(this.palette.bgInput)
-        }
 
-        Button(this.strings.gotItBtn)
+          Column({ space: 2 }) {
+            Text(this.strings.updateLatestVersionLabel)
+              .fontSize(this.sz(11))
+              .fontColor(this.palette.textMuted)
+            Text(`v${this.updateModalInfo?.latestVersion ?? ''}`)
+              .fontSize(this.sz(14))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette.accent)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          .padding(10)
+          .borderRadius(10)
+          .backgroundColor(this.palette.bgChipActive)
+        }
+        .width('100%')
+
+        Column({ space: 6 }) {
+          Text(this.strings.updateReleaseNotesLabel)
+            .fontSize(this.sz(12))
+            .fontWeight(600)
+            .fontColor(this.palette.textMuted)
+
+          Scroll() {
+            Column() {
+              if ((this.updateModalInfo?.releaseNotes ?? '').length > 0) {
+                MarkdownView({
+                  content: this.updateModalInfo?.releaseNotes ?? '',
+                  fontScale: this.prefs.fontScale,
+                  palette: this.palette
+                })
+              } else {
+                Text(this.strings.updateNoNotes)
+                  .fontSize(this.sz(12.5))
+                  .lineHeight(this.sz(19))
+                  .fontColor(this.palette.textSecondary)
+                  .alignSelf(ItemAlign.Start)
+              }
+            }
+            .width('100%')
+            .padding({ right: 6 })
+          }
           .width('100%')
-          .height(42)
-          .fontSize(this.sz(14.5))
-          .fontWeight(600)
-          .fontColor('#FFFFFF')
-          .backgroundColor(this.pressedKey === 'vpn_err_ok' ? this.palette.bgAccentPressed : this.palette.accent)
-          .borderRadius(12)
-          .stateEffect(false)
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('vpn_err_ok', ev);
-          })
-          .onClick(() => {
-            this.vpnErrorReason = '';
-            this.vpnErrorDetail = '';
-          })
+          .constraintSize({ minHeight: 56, maxHeight: this.getUpdateNotesMaxHeight() })
+          .align(Alignment.Top)
+          .scrollBar(BarState.Auto)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+        .padding(12)
+        .borderRadius(12)
+        .backgroundColor(this.palette.bgInput)
+
+        Row({ space: 10 }) {
+          Button(this.strings.updateLater)
+            .layoutWeight(1)
+            .height(42)
+            .fontSize(this.sz(14))
+            .fontColor(this.palette.textPrimary)
+            .backgroundColor(this.resolveBg('update_later', this.palette.bgChip, this.palette.bgChipHover, this.palette.bgPressed))
+            .borderRadius(12)
+            .stateEffect(false)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover('update_later', isHover);
+            })
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('update_later', ev);
+            })
+            .onClick(() => {
+              this.updateModalInfo = null;
+              this.clearHover();
+            })
+
+          Button(this.strings.updateGoDownload)
+            .layoutWeight(1)
+            .height(42)
+            .fontSize(this.sz(14))
+            .fontWeight(600)
+            .fontColor('#FFFFFF')
+            .backgroundColor(this.resolveBg('update_download', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
+            .borderRadius(12)
+            .stateEffect(false)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover('update_download', isHover);
+            })
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch('update_download', ev);
+            })
+            .onClick(() => {
+              const targetUrl = this.updateModalInfo?.releaseUrl ?? '';
+              this.updateModalInfo = null;
+              this.clearHover();
+              if (targetUrl.length > 0) {
+                openExternalUrl(targetUrl, this.getUIContext());
+              }
+            })
+        }
+        .width('100%')
       }
-      .width('88%')
-      .constraintSize({ maxWidth: 400 })
-      .padding(20)
+      .width('90%')
+      .constraintSize({ maxWidth: 480, maxHeight: '88%' })
+      .padding(this.isCompactHeight() ? 14 : 20)
       .borderRadius(20)
       .backgroundColor(this.palette.bgCard)
       .border({ width: 1, color: this.palette.border })
@@ -1701,13 +2297,21 @@ struct Index {
       .backgroundColor(this.palette.bgPage)
       .onAreaChange((_oldVal: Area, newVal: Area) => {
         const w = Number(newVal.width);
+        const h = Number(newVal.height);
         if (w > 0 && Math.abs(w - this.rootWidthVp) >= 1) {
           this.rootWidthVp = w;
+        }
+        if (h > 0 && Math.abs(h - this.rootHeightVp) >= 1) {
+          this.rootHeightVp = h;
         }
       })
 
       if (this.vpnErrorReason.length > 0) {
         this.buildVpnErrorModal()
+      }
+
+      if (this.updateModalInfo !== null) {
+        this.buildUpdateModal()
       }
     }
     .width('100%')

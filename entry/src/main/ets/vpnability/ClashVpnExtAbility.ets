@@ -1,4 +1,4 @@
-import { Want } from '@kit.AbilityKit';
+import { Want, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { connection, VpnExtensionAbility, vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import clashNative from 'libclash_napi.so';
@@ -8,10 +8,12 @@ import {
   BYPASS_PRIVATE_ROUTES_V4,
   BYPASS_PRIVATE_ROUTES_V6,
   DEFAULT_CONTROLLER_PORT,
+  formatSpeed,
   NetworkSettings,
   RuntimeVpnState
 } from '../model/Types';
 import { ensureGeoAssets, getClashHomeDir } from '../services/GeoAssetService';
+import { notificationService, VPN_NOTIFICATION_ID } from '../services/NotificationService';
 import { storageService } from '../services/StorageService';
 
 const DOMAIN = 0x0000;
@@ -75,6 +77,12 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
   private vpnConn: vpnExtension.VpnConnection | null = null;
   private netConn: connection.NetConnection | null = null;
   private isTearingDown: boolean = false;
+  private activeProfileName: string = '';
+  private agentObj: WantAgent | null = null;
+  private noticeTimer: number = -1;
+  private noticeTickInFlight: boolean = false;
+  private lastNoticeTitle: string = '';
+  private lastNoticeText: string = '';
 
   onCreate(want: Want): void {
     hilog.info(DOMAIN, TAG, 'ClashVpnExtAbility onCreate');
@@ -101,7 +109,8 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       activeProfileId: prev.activeProfileId,
       activeProfileName: prev.activeProfileName,
       mode: prev.mode,
-      error: errorMsg
+      error: errorMsg,
+      desiredRunning: false
     };
     storageService.saveVpnState(state);
   }
@@ -116,6 +125,7 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       this.writeErrorState('No active profile selected');
       return;
     }
+    this.activeProfileName = activeProfile.name;
 
     const netCfg = storageService.loadNetworkSettings();
     const overrideCfg = storageService.loadOverrideSettings();
@@ -195,10 +205,83 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       activeProfileId: activeProfile.id,
       activeProfileName: activeProfile.name,
       mode: prefs.selectedMode,
-      error: ''
+      error: '',
+      desiredRunning: true
     };
     storageService.saveVpnState(state);
+    await this.startNoticeLoop();
     hilog.info(DOMAIN, TAG, 'Clash NEXT VPN tunnel active on port %{public}d', ctrlPort);
+  }
+
+  private async startNoticeLoop(): Promise<void> {
+    this.stopNoticeLoop();
+    await notificationService.cancelAll();
+    if (this.agentObj === null) {
+      try {
+        const wantAgentInfo: wantAgent.WantAgentInfo = {
+          wants: [
+            {
+              bundleName: APP_BUNDLE_NAME,
+              abilityName: 'EntryAbility'
+            }
+          ],
+          actionType: wantAgent.OperationType.START_ABILITY,
+          requestCode: 0,
+          wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+        };
+        this.agentObj = await wantAgent.getWantAgent(wantAgentInfo);
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'getWantAgent failed: %{public}s', JSON.stringify(err));
+      }
+    }
+    this.lastNoticeTitle = '';
+    this.lastNoticeText = '';
+    await this.tickNotice(true);
+    if (!this.isTearingDown) {
+      this.noticeTimer = setInterval(() => {
+        this.tickNotice(false).catch(() => {});
+      }, 2000);
+    }
+  }
+
+  private stopNoticeLoop(): void {
+    if (this.noticeTimer >= 0) {
+      clearInterval(this.noticeTimer);
+      this.noticeTimer = -1;
+    }
+  }
+
+  private async tickNotice(force: boolean): Promise<void> {
+    if (this.isTearingDown || this.noticeTickInFlight) {
+      return;
+    }
+    this.noticeTickInFlight = true;
+    try {
+      const prefs = storageService.loadPreferences();
+      const title = prefs.noticeTitle.length > 0 ? prefs.noticeTitle : 'Clash NEXT 已连接';
+      let text = this.activeProfileName.length > 0 ? this.activeProfileName : 'VPN';
+      if (prefs.showTrafficInNotice) {
+        try {
+          const traffic = clashNative.queryTraffic();
+          text = `${text} · ↓ ${formatSpeed(traffic.downNow)} · ↑ ${formatSpeed(traffic.upNow)}`;
+        } catch (err) {
+          text = `${text} · ↓ 0 B/s · ↑ 0 B/s`;
+        }
+      }
+
+      const activeState = await notificationService.cleanupStrayAndCheck(VPN_NOTIFICATION_ID);
+      const missingNotice = activeState.queried && !activeState.keepAlive;
+      const contentChanged = title !== this.lastNoticeTitle || text !== this.lastNoticeText;
+      if (force || missingNotice || contentChanged) {
+        const published = await notificationService.publishVpnNotice(title, text, this.agentObj ?? undefined);
+        if (published) {
+          this.lastNoticeTitle = title;
+          this.lastNoticeText = text;
+        }
+      }
+    } finally {
+      this.noticeTickInFlight = false;
+    }
   }
 
   private buildVpnConfig(netCfg: NetworkSettings): vpnExtension.VpnConfig {
@@ -338,10 +421,22 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     try {
       const nc = connection.createNetConnection();
       nc.on('netAvailable', () => {
-        clashNative.refreshPhysicalNetwork();
+        if (!this.isTearingDown) {
+          try {
+            clashNative.refreshPhysicalNetwork();
+          } catch (err) {
+            // ignore
+          }
+        }
       });
       nc.on('netCapabilitiesChange', () => {
-        clashNative.refreshPhysicalNetwork();
+        if (!this.isTearingDown) {
+          try {
+            clashNative.refreshPhysicalNetwork();
+          } catch (err) {
+            // ignore
+          }
+        }
       });
       nc.register(() => {});
       this.netConn = nc;
@@ -355,6 +450,8 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       return;
     }
     this.isTearingDown = true;
+    this.stopNoticeLoop();
+    notificationService.cancelAll().catch(() => {});
 
     try {
       clashNative.stopCore();
@@ -386,7 +483,8 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       activeProfileId: prev.activeProfileId,
       activeProfileName: prev.activeProfileName,
       mode: prev.mode,
-      error: ''
+      error: '',
+      desiredRunning: prev.desiredRunning === true
     });
   }
 }

@@ -129,12 +129,36 @@ interface JsonApiResult {
   body: string;
 }
 
+interface ApiErrorLike {
+  code?: number;
+  message?: string;
+}
+
+function formatApiError(err: Object): string {
+  const e = err as ApiErrorLike;
+  if (e.code !== undefined && e.message !== undefined && e.message.length > 0) {
+    return `${e.code}: ${e.message}`;
+  }
+  if (e.code !== undefined) {
+    return `code ${e.code}`;
+  }
+  if (err instanceof Error && err.message.length > 0) {
+    return err.message;
+  }
+  return JSON.stringify(err);
+}
+
 const GROUP_TYPES: string[] = ['Selector', 'URLTest', 'Fallback', 'LoadBalance', 'Relay'];
 
 export class ClashApiService {
   private host: string = '127.0.0.1';
   private port: number = DEFAULT_CONTROLLER_PORT;
   private secret: string = '';
+  private lastError: string = '';
+
+  getLastError(): string {
+    return this.lastError;
+  }
 
   configure(host: string, port: number, secret: string): void {
     this.host = host.length > 0 ? host : '127.0.0.1';
@@ -172,12 +196,19 @@ export class ClashApiService {
       }
       const resp = await req.request(`${this.baseUrl()}${path}`, options);
       const text = typeof resp.result === 'string' ? resp.result : '';
+      const isOk = resp.responseCode >= 200 && resp.responseCode < 300;
+      if (isOk) {
+        this.lastError = '';
+      } else {
+        this.lastError = `HTTP ${resp.responseCode}`;
+      }
       return {
-        ok: resp.responseCode >= 200 && resp.responseCode < 300,
+        ok: isOk,
         status: resp.responseCode,
         body: text
       };
     } catch (err) {
+      this.lastError = formatApiError(err as Object);
       return { ok: false, status: 0, body: '' };
     } finally {
       req.destroy();
@@ -497,6 +528,27 @@ export class ClashApiService {
   async closeAllConnections(): Promise<boolean> {
     const res = await this.requestJson(http.RequestMethod.DELETE, '/connections', '', 2000);
     return res.ok;
+  }
+
+  async fetchLocalProxyPort(): Promise<number> {
+    const res = await this.requestJson(http.RequestMethod.GET, '/configs', '', 1500);
+    if (!res.ok || res.body.length === 0) {
+      return 0;
+    }
+    try {
+      const rec = JSON.parse(res.body) as Record<string, Object>;
+      const mixedPort = rec['mixed-port'];
+      if (typeof mixedPort === 'number' && mixedPort > 0 && mixedPort <= 65535) {
+        return Math.floor(mixedPort);
+      }
+      const httpPort = rec['port'];
+      if (typeof httpPort === 'number' && httpPort > 0 && httpPort <= 65535) {
+        return Math.floor(httpPort);
+      }
+    } catch (e) {
+      // ignore
+    }
+    return 0;
   }
 }
 

@@ -29,9 +29,12 @@ export struct LogsView {
   @State private levelFilter: LogLevelFilter = 'all';
   @State private searchQuery: string = '';
   @State private pressedKey: string = '';
+  @State private hoveredKey: string = '';
+  @State private contentHeightVp: number = 0;
 
   private touchStartX: number = 0;
   private touchStartY: number = 0;
+  private hoverStack: string[] = [];
 
   private handleTouch(key: string, event: TouchEvent): void {
     if (event.type === TouchType.Down) {
@@ -53,6 +56,39 @@ export struct LogsView {
         this.pressedKey = '';
       }
     }
+  }
+
+  private handleHover(key: string, isHover: boolean): void {
+    const next: string[] = [];
+    for (let i = 0; i < this.hoverStack.length; i++) {
+      if (this.hoverStack[i] !== key) {
+        next.push(this.hoverStack[i]);
+      }
+    }
+    if (isHover) {
+      next.push(key);
+    }
+    this.hoverStack = next;
+    this.hoveredKey = next.length > 0 ? next[next.length - 1] : '';
+  }
+
+  private resolveBg(
+    key: string,
+    normalBg: ResourceColor,
+    hoverBg: ResourceColor,
+    pressedBg: ResourceColor
+  ): ResourceColor {
+    if (this.pressedKey === key) {
+      return pressedBg;
+    }
+    if (this.hoveredKey === key) {
+      return hoverBg;
+    }
+    return normalBg;
+  }
+
+  private isCompactHeight(): boolean {
+    return this.contentHeightVp > 0 && this.contentHeightVp < 340;
   }
 
   private sz(base: number): number {
@@ -138,10 +174,17 @@ export struct LogsView {
           .padding({ left: 14, right: 14, top: 7, bottom: 7 })
           .borderRadius(10)
           .backgroundColor(
-            this.pressedKey === 'tab_logs'
-              ? this.palette.bgPressed
-              : (this.subTab === 'logs' ? this.palette.bgCard : Color.Transparent)
+            this.resolveBg(
+              'tab_logs',
+              this.subTab === 'logs' ? this.palette.bgCard : Color.Transparent,
+              this.palette.bgHover,
+              this.palette.bgPressed
+            )
           )
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('tab_logs', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('tab_logs', ev);
           })
@@ -158,10 +201,17 @@ export struct LogsView {
           .padding({ left: 14, right: 14, top: 7, bottom: 7 })
           .borderRadius(10)
           .backgroundColor(
-            this.pressedKey === 'tab_conns'
-              ? this.palette.bgPressed
-              : (this.subTab === 'connections' ? this.palette.bgCard : Color.Transparent)
+            this.resolveBg(
+              'tab_conns',
+              this.subTab === 'connections' ? this.palette.bgCard : Color.Transparent,
+              this.palette.bgHover,
+              this.palette.bgPressed
+            )
           )
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('tab_conns', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('tab_conns', ev);
           })
@@ -182,13 +232,23 @@ export struct LogsView {
             .fontSize(this.sz(12.5))
             .fontColor(this.logsPaused ? '#FFFFFF' : this.palette.textPrimary)
             .backgroundColor(
-              this.pressedKey === 'btn_pause'
-                ? (this.logsPaused ? this.palette.bgAccentPressed : this.palette.bgPressed)
-                : (this.logsPaused ? this.palette.accent : this.palette.bgCard)
+              this.resolveBg(
+                'btn_pause',
+                this.logsPaused ? this.palette.accent : this.palette.bgCard,
+                this.logsPaused ? this.palette.bgAccentHover : this.palette.bgHover,
+                this.logsPaused ? this.palette.bgAccentPressed : this.palette.bgPressed
+              )
             )
-            .border({ width: this.logsPaused ? 0 : 1, color: this.palette.border })
+            .border({
+              width: this.logsPaused ? 0 : 1,
+              color: this.hoveredKey === 'btn_pause' ? this.palette.borderHover : this.palette.border
+            })
             .borderRadius(10)
             .stateEffect(false)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover('btn_pause', isHover);
+            })
             .onTouch((ev: TouchEvent) => {
               this.handleTouch('btn_pause', ev);
             })
@@ -200,10 +260,14 @@ export struct LogsView {
             .height(34)
             .fontSize(this.sz(12.5))
             .fontColor(this.palette.textPrimary)
-            .backgroundColor(this.pressedKey === 'btn_copy' ? this.palette.bgPressed : this.palette.bgCard)
-            .border({ width: 1, color: this.palette.border })
+            .backgroundColor(this.resolveBg('btn_copy', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed))
+            .border({ width: 1, color: this.hoveredKey === 'btn_copy' ? this.palette.borderHover : this.palette.border })
             .borderRadius(10)
             .stateEffect(false)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover('btn_copy', isHover);
+            })
             .onTouch((ev: TouchEvent) => {
               this.handleTouch('btn_copy', ev);
             })
@@ -222,10 +286,14 @@ export struct LogsView {
             .fontSize(this.sz(12.5))
             .fontColor(this.palette.danger)
             .backgroundColor(
-              this.pressedKey === 'btn_clear' ? this.palette.bgDangerSoftPressed : this.palette.bgDangerSoft
+              this.resolveBg('btn_clear', this.palette.bgDangerSoft, this.palette.bgDangerSoftHover, this.palette.bgDangerSoftPressed)
             )
             .borderRadius(10)
             .stateEffect(false)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover('btn_clear', isHover);
+            })
             .onTouch((ev: TouchEvent) => {
               this.handleTouch('btn_clear', ev);
             })
@@ -238,10 +306,14 @@ export struct LogsView {
             .fontSize(this.sz(12.5))
             .fontColor(this.palette.danger)
             .backgroundColor(
-              this.pressedKey === 'btn_close_all' ? this.palette.bgDangerSoftPressed : this.palette.bgDangerSoft
+              this.resolveBg('btn_close_all', this.palette.bgDangerSoft, this.palette.bgDangerSoftHover, this.palette.bgDangerSoftPressed)
             )
             .borderRadius(10)
             .stateEffect(false)
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover('btn_close_all', isHover);
+            })
             .onTouch((ev: TouchEvent) => {
               this.handleTouch('btn_close_all', ev);
             })
@@ -251,11 +323,11 @@ export struct LogsView {
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12 })
+      .padding({ left: 16, right: 16, top: this.isCompactHeight() ? 6 : 12 })
 
-      Column({ space: 8 }) {
+      Column({ space: this.isCompactHeight() ? 6 : 8 }) {
         TextInput({ placeholder: this.strings.searchLogsPlaceholder, text: this.searchQuery })
-          .height(38)
+          .height(this.isCompactHeight() ? 32 : 38)
           .fontSize(this.sz(13.5))
           .fontColor(this.palette.textPrimary)
           .placeholderColor(this.palette.textMuted)
@@ -278,13 +350,22 @@ export struct LogsView {
                   .padding({ left: 12, right: 12, top: 5, bottom: 5 })
                   .borderRadius(14)
                   .backgroundColor(
-                    this.pressedKey === `lvl_${lvl}`
-                      ? this.palette.bgPressed
-                      : (this.levelFilter === lvl ? this.palette.bgChipActive : this.palette.bgCard)
+                    this.resolveBg(
+                      `lvl_${lvl}`,
+                      this.levelFilter === lvl ? this.palette.bgChipActive : this.palette.bgCard,
+                      this.levelFilter === lvl ? this.palette.bgChipActiveHover : this.palette.bgHover,
+                      this.palette.bgPressed
+                    )
                   )
                   .border({
                     width: 1,
-                    color: this.levelFilter === lvl ? this.palette.borderActive : this.palette.border
+                    color: this.levelFilter === lvl
+                      ? this.palette.borderActive
+                      : (this.hoveredKey === `lvl_${lvl}` ? this.palette.borderHover : this.palette.border)
+                  })
+                  .hoverEffect(HoverEffect.None)
+                  .onHover((isHover: boolean) => {
+                    this.handleHover(`lvl_${lvl}`, isHover);
                   })
                   .onTouch((ev: TouchEvent) => {
                     this.handleTouch(`lvl_${lvl}`, ev);
@@ -305,14 +386,21 @@ export struct LogsView {
 
       if (this.subTab === 'logs') {
         if (this.getFilteredLogs().length === 0) {
-          Column() {
-            Text(this.strings.noLogsHint)
-              .fontSize(this.sz(14))
-              .fontColor(this.palette.textMuted)
+          Scroll() {
+            Column() {
+              Text(this.strings.noLogsHint)
+                .fontSize(this.sz(14))
+                .fontColor(this.palette.textMuted)
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .padding({ top: 16, bottom: 16 })
+            .justifyContent(FlexAlign.Center)
           }
-          .width('100%')
           .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
+          .width('100%')
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
         } else {
           List({ space: 6 }) {
             ForEach(this.getFilteredLogs(), (entry: LogEntry) => {
@@ -355,14 +443,21 @@ export struct LogsView {
         }
       } else {
         if (this.getFilteredConnections().length === 0) {
-          Column() {
-            Text(this.strings.noConnectionsHint)
-              .fontSize(this.sz(14))
-              .fontColor(this.palette.textMuted)
+          Scroll() {
+            Column() {
+              Text(this.strings.noConnectionsHint)
+                .fontSize(this.sz(14))
+                .fontColor(this.palette.textMuted)
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .padding({ top: 16, bottom: 16 })
+            .justifyContent(FlexAlign.Center)
           }
-          .width('100%')
           .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
+          .width('100%')
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
         } else {
           List({ space: 8 }) {
             ForEach(this.getFilteredConnections(), (conn: ConnectionItem) => {
@@ -407,10 +502,17 @@ export struct LogsView {
                     .padding(8)
                     .borderRadius(10)
                     .backgroundColor(
-                      this.pressedKey === `conn_close_${conn.id}`
-                        ? this.palette.bgDangerSoftPressed
-                        : this.palette.bgDangerSoft
+                      this.resolveBg(
+                        `conn_close_${conn.id}`,
+                        this.palette.bgDangerSoft,
+                        this.palette.bgDangerSoftHover,
+                        this.palette.bgDangerSoftPressed
+                      )
                     )
+                    .hoverEffect(HoverEffect.None)
+                    .onHover((isHover: boolean) => {
+                      this.handleHover(`conn_close_${conn.id}`, isHover);
+                    })
                     .onTouch((ev: TouchEvent) => {
                       this.handleTouch(`conn_close_${conn.id}`, ev);
                     })
@@ -436,5 +538,11 @@ export struct LogsView {
     .width('100%')
     .height('100%')
     .constraintSize({ maxWidth: 1040 })
+    .onAreaChange((_oldVal: Area, newVal: Area) => {
+      const h = Number(newVal.height);
+      if (h > 0 && Math.abs(h - this.contentHeightVp) >= 4) {
+        this.contentHeightVp = h;
+      }
+    })
   }
 }

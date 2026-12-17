@@ -51,6 +51,8 @@ struct SettingSwitchRow {
   @Prop palette: ThemePalette = LIGHT_PALETTE;
   onToggle: (val: boolean) => void = () => {};
 
+  @State private isHovered: boolean = false;
+
   build() {
     Row({ space: 12 }) {
       Column({ space: 3 }) {
@@ -78,6 +80,11 @@ struct SettingSwitchRow {
     .width('100%')
     .constraintSize({ minHeight: 56 })
     .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .backgroundColor(this.isEnabled && this.isHovered ? this.palette.bgHover : Color.Transparent)
+    .hoverEffect(HoverEffect.None)
+    .onHover((isHover: boolean) => {
+      this.isHovered = this.isEnabled ? isHover : false;
+    })
   }
 }
 
@@ -91,6 +98,7 @@ struct SettingValueRow {
   onTap: () => void = () => {};
 
   @State private isPressed: boolean = false;
+  @State private isHovered: boolean = false;
   private touchStartX: number = 0;
   private touchStartY: number = 0;
 
@@ -140,8 +148,16 @@ struct SettingValueRow {
     .width('100%')
     .constraintSize({ minHeight: 52 })
     .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-    .backgroundColor(this.isPressed ? this.palette.bgPressed : Color.Transparent)
+    .backgroundColor(
+      !this.isEnabled
+        ? Color.Transparent
+        : (this.isPressed ? this.palette.bgPressed : (this.isHovered ? this.palette.bgHover : Color.Transparent))
+    )
     .enabled(this.isEnabled)
+    .hoverEffect(HoverEffect.None)
+    .onHover((isHover: boolean) => {
+      this.isHovered = this.isEnabled ? isHover : false;
+    })
     .onTouch((ev: TouchEvent) => {
       this.handleTouch(ev);
     })
@@ -159,6 +175,8 @@ export struct SettingsView {
 
   @Prop isRunning: boolean = false;
   @Prop coreVersion: string = MIHOMO_CORE_VERSION;
+  @Prop isCheckingUpdate: boolean = false;
+  @Prop latestVersionFound: string = '';
   @Prop prefs: AppPreferences;
   @Prop netSettings: NetworkSettings;
   @Prop overrideSettings: OverrideSettings;
@@ -176,6 +194,7 @@ export struct SettingsView {
   onUpdateMeta: (next: MetaFeatureSettings) => void = () => {};
   onResetMeta: () => void = () => {};
   onImportGeoFile: (fileName: string) => void = () => {};
+  onCheckUpdate: () => void = () => {};
 
   @State private showThemeMenu: boolean = false;
   @State private showStackMenu: boolean = false;
@@ -196,9 +215,11 @@ export struct SettingsView {
   @State private selectDialogCurrent: string = '';
   @State private selectDialogOptions: Array<[string, string]> = [];
   @State private pressedKey: string = '';
+  @State private hoveredKey: string = '';
 
   private touchStartX: number = 0;
   private touchStartY: number = 0;
+  private hoverStack: string[] = [];
 
   private handleTouch(key: string, event: TouchEvent): void {
     if (event.type === TouchType.Down) {
@@ -222,6 +243,42 @@ export struct SettingsView {
     }
   }
 
+  private handleHover(key: string, isHover: boolean): void {
+    const next: string[] = [];
+    for (let i = 0; i < this.hoverStack.length; i++) {
+      if (this.hoverStack[i] !== key) {
+        next.push(this.hoverStack[i]);
+      }
+    }
+    if (isHover) {
+      next.push(key);
+    }
+    this.hoverStack = next;
+    this.hoveredKey = next.length > 0 ? next[next.length - 1] : '';
+  }
+
+  private clearHover(): void {
+    if (this.hoverStack.length > 0 || this.hoveredKey.length > 0) {
+      this.hoverStack = [];
+      this.hoveredKey = '';
+    }
+  }
+
+  private resolveBg(
+    key: string,
+    normalBg: ResourceColor,
+    hoverBg: ResourceColor,
+    pressedBg: ResourceColor
+  ): ResourceColor {
+    if (this.pressedKey === key) {
+      return pressedBg;
+    }
+    if (this.hoveredKey === key) {
+      return hoverBg;
+    }
+    return normalBg;
+  }
+
   aboutToAppear(): void {
     this.appCatalog = detectInstalledApps();
   }
@@ -231,6 +288,7 @@ export struct SettingsView {
   }
 
   private openSub(page: string): void {
+    this.clearHover();
     if (page === 'access_control') {
       this.appCatalog = detectInstalledApps();
     }
@@ -636,7 +694,7 @@ export struct SettingsView {
   }
 
   @Builder
-  buildNavRow(key: string, icon: string, title: string, summary: string, action: () => void) {
+  buildNavRow(key: string, icon: string, title: string, summary: string, action: () => void, showDot: boolean = false) {
     Row({ space: 12 }) {
       Text(icon)
         .fontSize(this.sz(17))
@@ -658,6 +716,14 @@ export struct SettingsView {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
+      if (showDot) {
+        Column()
+          .width(8)
+          .height(8)
+          .borderRadius(4)
+          .backgroundColor(this.palette.danger)
+      }
+
       Text('›')
         .fontSize(20)
         .fontColor(this.palette.textMuted)
@@ -665,7 +731,11 @@ export struct SettingsView {
     .width('100%')
     .constraintSize({ minHeight: 56 })
     .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-    .backgroundColor(this.pressedKey === key ? this.palette.bgPressed : Color.Transparent)
+    .backgroundColor(this.resolveBg(key, Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+    .hoverEffect(HoverEffect.None)
+    .onHover((isHover: boolean) => {
+      this.handleHover(key, isHover);
+    })
     .onTouch((ev: TouchEvent) => {
       this.handleTouch(key, ev);
     })
@@ -692,15 +762,23 @@ export struct SettingsView {
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
         .backgroundColor(
-          this.pressedKey === `menu_theme_${m}`
-            ? this.palette.bgPressed
-            : (this.prefs.themeMode === m ? this.palette.bgChipActive : Color.Transparent)
+          this.resolveBg(
+            `menu_theme_${m}`,
+            this.prefs.themeMode === m ? this.palette.bgChipActive : Color.Transparent,
+            this.prefs.themeMode === m ? this.palette.bgChipActiveHover : this.palette.bgHover,
+            this.palette.bgPressed
+          )
         )
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover(`menu_theme_${m}`, isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch(`menu_theme_${m}`, ev);
         })
         .onClick(() => {
           this.showThemeMenu = false;
+          this.clearHover();
           const next = this.prefs.clone();
           next.themeMode = m as ThemeMode;
           this.onUpdatePrefs(next);
@@ -731,15 +809,23 @@ export struct SettingsView {
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
         .backgroundColor(
-          this.pressedKey === `menu_stack_${s}`
-            ? this.palette.bgPressed
-            : (this.netSettings.stackMode === s ? this.palette.bgChipActive : Color.Transparent)
+          this.resolveBg(
+            `menu_stack_${s}`,
+            this.netSettings.stackMode === s ? this.palette.bgChipActive : Color.Transparent,
+            this.netSettings.stackMode === s ? this.palette.bgChipActiveHover : this.palette.bgHover,
+            this.palette.bgPressed
+          )
         )
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover(`menu_stack_${s}`, isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch(`menu_stack_${s}`, ev);
         })
         .onClick(() => {
           this.showStackMenu = false;
+          this.clearHover();
           const next = this.netSettings.clone();
           next.stackMode = s as TunStackMode;
           this.onUpdateNetwork(next);
@@ -770,15 +856,23 @@ export struct SettingsView {
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
         .backgroundColor(
-          this.pressedKey === `menu_access_${m}`
-            ? this.palette.bgPressed
-            : (this.netSettings.accessControlMode === m ? this.palette.bgChipActive : Color.Transparent)
+          this.resolveBg(
+            `menu_access_${m}`,
+            this.netSettings.accessControlMode === m ? this.palette.bgChipActive : Color.Transparent,
+            this.netSettings.accessControlMode === m ? this.palette.bgChipActiveHover : this.palette.bgHover,
+            this.palette.bgPressed
+          )
         )
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover(`menu_access_${m}`, isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch(`menu_access_${m}`, ev);
         })
         .onClick(() => {
           this.showAccessModeMenu = false;
+          this.clearHover();
           const next = this.netSettings.clone();
           next.accessControlMode = m as AccessControlMode;
           this.onUpdateNetwork(next);
@@ -822,9 +916,18 @@ export struct SettingsView {
           this.openSub('geo');
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
-        this.buildNavRow('nav_help', 'ℹ', this.strings.settingsHelp, `${this.coreVersion} · v${APP_VERSION_NAME}`, () => {
-          this.openSub('help');
-        })
+        this.buildNavRow(
+          'nav_help',
+          'ℹ',
+          this.strings.settingsHelp,
+          this.latestVersionFound.length > 0
+            ? `${this.coreVersion} · v${APP_VERSION_NAME} (${this.strings.newVersionFoundLabel} v${this.latestVersionFound})`
+            : `${this.coreVersion} · v${APP_VERSION_NAME}`,
+          () => {
+            this.openSub('help');
+          },
+          this.latestVersionFound.length > 0
+        )
       }
       .width('100%')
       .backgroundColor(this.palette.bgCard)
@@ -844,7 +947,11 @@ export struct SettingsView {
           Text('▾').fontSize(14).fontColor(this.palette.textMuted)
         }
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
-        .backgroundColor(this.pressedKey === 'row_theme' ? this.palette.bgPressed : Color.Transparent)
+        .backgroundColor(this.resolveBg('row_theme', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover('row_theme', isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch('row_theme', ev);
         })
@@ -854,7 +961,10 @@ export struct SettingsView {
           backgroundColor: this.palette.bgCard,
           backgroundBlurStyle: BlurStyle.NONE,
           borderRadius: 14,
-          onDisappear: () => { this.showThemeMenu = false; }
+          onDisappear: () => {
+            this.showThemeMenu = false;
+            this.clearHover();
+          }
         })
 
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -971,7 +1081,11 @@ export struct SettingsView {
             .fontColor(this.palette.textMuted)
             .padding(6)
             .borderRadius(8)
-            .backgroundColor(this.pressedKey === 'lang_clear' ? this.palette.bgPressed : Color.Transparent)
+            .backgroundColor(this.resolveBg('lang_clear', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover('lang_clear', isHover);
+            })
             .onTouch((ev: TouchEvent) => {
               this.handleTouch('lang_clear', ev);
             })
@@ -1018,14 +1132,22 @@ export struct SettingsView {
           .constraintSize({ minHeight: 50 })
           .padding({ left: 16, right: 16, top: 8, bottom: 8 })
           .backgroundColor(
-            this.pressedKey === `lang_${opt.code}`
-              ? this.palette.bgPressed
-              : (this.prefs.languageMode === opt.code ? this.palette.bgChipActive : Color.Transparent)
+            this.resolveBg(
+              `lang_${opt.code}`,
+              this.prefs.languageMode === opt.code ? this.palette.bgChipActive : Color.Transparent,
+              this.prefs.languageMode === opt.code ? this.palette.bgChipActiveHover : this.palette.bgHover,
+              this.palette.bgPressed
+            )
           )
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover(`lang_${opt.code}`, isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch(`lang_${opt.code}`, ev);
           })
           .onClick(() => {
+            this.clearHover();
             const next = this.prefs.clone();
             next.languageMode = opt.code as LanguageMode;
             this.onUpdatePrefs(next);
@@ -1158,8 +1280,14 @@ export struct SettingsView {
           Text('▾').fontSize(14).fontColor(this.palette.textMuted)
         }
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
-        .backgroundColor(this.pressedKey === 'row_stack' ? this.palette.bgPressed : Color.Transparent)
+        .backgroundColor(this.resolveBg('row_stack', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
         .enabled(!this.isRunning)
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          if (!this.isRunning) {
+            this.handleHover('row_stack', isHover);
+          }
+        })
         .onTouch((ev: TouchEvent) => {
           if (!this.isRunning) {
             this.handleTouch('row_stack', ev);
@@ -1171,7 +1299,10 @@ export struct SettingsView {
           backgroundColor: this.palette.bgCard,
           backgroundBlurStyle: BlurStyle.NONE,
           borderRadius: 14,
-          onDisappear: () => { this.showStackMenu = false; }
+          onDisappear: () => {
+            this.showStackMenu = false;
+            this.clearHover();
+          }
         })
 
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -1186,8 +1317,14 @@ export struct SettingsView {
           Text('▾').fontSize(14).fontColor(this.palette.textMuted)
         }
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
-        .backgroundColor(this.pressedKey === 'row_access_mode' ? this.palette.bgPressed : Color.Transparent)
+        .backgroundColor(this.resolveBg('row_access_mode', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
         .enabled(!this.isRunning)
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          if (!this.isRunning) {
+            this.handleHover('row_access_mode', isHover);
+          }
+        })
         .onTouch((ev: TouchEvent) => {
           if (!this.isRunning) {
             this.handleTouch('row_access_mode', ev);
@@ -1199,7 +1336,10 @@ export struct SettingsView {
           backgroundColor: this.palette.bgCard,
           backgroundBlurStyle: BlurStyle.NONE,
           borderRadius: 14,
-          onDisappear: () => { this.showAccessModeMenu = false; }
+          onDisappear: () => {
+            this.showAccessModeMenu = false;
+            this.clearHover();
+          }
         })
 
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -1252,7 +1392,11 @@ export struct SettingsView {
             .fontColor(this.palette.textMuted)
             .padding(6)
             .borderRadius(8)
-            .backgroundColor(this.pressedKey === 'app_clear' ? this.palette.bgPressed : Color.Transparent)
+            .backgroundColor(this.resolveBg('app_clear', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover('app_clear', isHover);
+            })
             .onTouch((ev: TouchEvent) => {
               this.handleTouch('app_clear', ev);
             })
@@ -1286,9 +1430,13 @@ export struct SettingsView {
           .height(42)
           .fontSize(this.sz(13.5))
           .fontColor('#FFFFFF')
-          .backgroundColor(this.pressedKey === 'app_add' ? this.palette.bgAccentPressed : this.palette.accent)
+          .backgroundColor(this.resolveBg('app_add', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
           .borderRadius(12)
           .stateEffect(false)
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('app_add', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('app_add', ev);
           })
@@ -1308,15 +1456,28 @@ export struct SettingsView {
               .padding({ left: 12, right: 12, top: 7, bottom: 7 })
               .borderRadius(14)
               .backgroundColor(
-                this.pressedKey === `cat_${cat}`
-                  ? (this.appCategory === cat ? this.palette.bgAccentPressed : this.palette.bgPressed)
-                  : (this.appCategory === cat ? this.palette.accent : this.palette.bgCard)
+                this.resolveBg(
+                  `cat_${cat}`,
+                  this.appCategory === cat ? this.palette.accent : this.palette.bgCard,
+                  this.appCategory === cat ? this.palette.bgAccentHover : this.palette.bgHover,
+                  this.appCategory === cat ? this.palette.bgAccentPressed : this.palette.bgPressed
+                )
               )
-              .border({ width: 1, color: this.appCategory === cat ? this.palette.accent : this.palette.border })
+              .border({
+                width: 1,
+                color: this.appCategory === cat
+                  ? this.palette.accent
+                  : (this.hoveredKey === `cat_${cat}` ? this.palette.borderHover : this.palette.border)
+              })
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover(`cat_${cat}`, isHover);
+              })
               .onTouch((ev: TouchEvent) => {
                 this.handleTouch(`cat_${cat}`, ev);
               })
               .onClick(() => {
+                this.clearHover();
                 this.appCategory = cat;
               })
           }, (cat: AppCategory) => `${cat}_${this.netSettings.accessControlPackages.length}_${this.netSettings.customPackages.length}_${this.resolvedLocale}`)
@@ -1366,12 +1527,19 @@ export struct SettingsView {
                 .fontSize(this.sz(12))
                 .fontColor(this.palette.textMuted)
                 .borderRadius(8)
-                .backgroundColor(this.pressedKey === `custom_del_${pkg}` ? this.palette.bgPressed : Color.Transparent)
+                .backgroundColor(
+                  this.resolveBg(`custom_del_${pkg}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed)
+                )
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover(`custom_del_${pkg}`, isHover);
+                })
                 .onTouch((ev: TouchEvent) => {
                   ev.stopPropagation();
                   this.handleTouch(`custom_del_${pkg}`, ev);
                 })
                 .onClick(() => {
+                  this.clearHover();
                   this.removeCustomBundle(pkg);
                 })
 
@@ -1391,11 +1559,18 @@ export struct SettingsView {
             }
             .width('100%')
             .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-            .backgroundColor(this.pressedKey === `custom_row_${pkg}` ? this.palette.bgPressed : Color.Transparent)
+            .backgroundColor(
+              this.resolveBg(`custom_row_${pkg}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed)
+            )
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover(`custom_row_${pkg}`, isHover);
+            })
             .onTouch((ev: TouchEvent) => {
               this.handleTouch(`custom_row_${pkg}`, ev);
             })
             .onClick(() => {
+              this.clearHover();
               this.toggleBundleSelection(pkg);
             })
           }, (pkg: string) => `${pkg}_${this.isBundleSelected(pkg)}`)
@@ -1499,11 +1674,18 @@ export struct SettingsView {
             }
             .width('100%')
             .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-            .backgroundColor(this.pressedKey === `app_row_${item.bundleName}` ? this.palette.bgPressed : Color.Transparent)
+            .backgroundColor(
+              this.resolveBg(`app_row_${item.bundleName}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed)
+            )
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover(`app_row_${item.bundleName}`, isHover);
+            })
             .onTouch((ev: TouchEvent) => {
               this.handleTouch(`app_row_${item.bundleName}`, ev);
             })
             .onClick(() => {
+              this.clearHover();
               this.toggleBundleSelection(item.bundleName);
             })
           }, (item: AppCatalogItem) => `${item.bundleName}_${this.isBundleSelected(item.bundleName)}_${item.installed === true}`)
@@ -1891,10 +2073,19 @@ export struct SettingsView {
         .fontSize(this.sz(14.5))
         .fontColor(this.palette.danger)
         .backgroundColor(
-          this.pressedKey === 'btn_reset_ov' ? this.palette.bgDangerSoftPressed : this.palette.bgDangerSoft
+          this.resolveBg(
+            'btn_reset_ov',
+            this.palette.bgDangerSoft,
+            this.palette.bgDangerSoftHover,
+            this.palette.bgDangerSoftPressed
+          )
         )
         .borderRadius(14)
         .stateEffect(false)
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover('btn_reset_ov', isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch('btn_reset_ov', ev);
         })
@@ -2165,10 +2356,19 @@ export struct SettingsView {
               .fontSize(this.sz(12.5))
               .fontColor(this.palette.accent)
               .backgroundColor(
-                this.pressedKey === `meta_geo_${st.fileName}` ? this.palette.bgPressed : this.palette.bgChipActive
+                this.resolveBg(
+                  `meta_geo_${st.fileName}`,
+                  this.palette.bgChipActive,
+                  this.palette.bgChipActiveHover,
+                  this.palette.bgPressed
+                )
               )
               .borderRadius(10)
               .stateEffect(false)
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover(`meta_geo_${st.fileName}`, isHover);
+              })
               .onTouch((ev: TouchEvent) => {
                 this.handleTouch(`meta_geo_${st.fileName}`, ev);
               })
@@ -2191,10 +2391,19 @@ export struct SettingsView {
         .fontSize(this.sz(14.5))
         .fontColor(this.palette.danger)
         .backgroundColor(
-          this.pressedKey === 'btn_reset_meta' ? this.palette.bgDangerSoftPressed : this.palette.bgDangerSoft
+          this.resolveBg(
+            'btn_reset_meta',
+            this.palette.bgDangerSoft,
+            this.palette.bgDangerSoftHover,
+            this.palette.bgDangerSoftPressed
+          )
         )
         .borderRadius(14)
         .stateEffect(false)
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover('btn_reset_meta', isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch('btn_reset_meta', ev);
         })
@@ -2235,10 +2444,19 @@ export struct SettingsView {
               .fontSize(this.sz(12.5))
               .fontColor(this.palette.accent)
               .backgroundColor(
-                this.pressedKey === `geo_${st.fileName}` ? this.palette.bgPressed : this.palette.bgChipActive
+                this.resolveBg(
+                  `geo_${st.fileName}`,
+                  this.palette.bgChipActive,
+                  this.palette.bgChipActiveHover,
+                  this.palette.bgPressed
+                )
               )
               .borderRadius(10)
               .stateEffect(false)
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover(`geo_${st.fileName}`, isHover);
+              })
               .onTouch((ev: TouchEvent) => {
                 this.handleTouch(`geo_${st.fileName}`, ev);
               })
@@ -2261,21 +2479,89 @@ export struct SettingsView {
   buildHelpSubPage() {
     Column({ space: 14 }) {
       Column() {
-        Row() {
-          Text(this.strings.clientVersionLabel).fontSize(this.sz(15)).fontColor(this.palette.textPrimary).layoutWeight(1)
-          Text(`v${APP_VERSION_NAME} (HarmonyOS NEXT)`).fontSize(this.sz(13.5)).fontColor(this.palette.textMuted)
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Row({ space: 6 }) {
+              Text(this.strings.clientVersionLabel)
+                .fontSize(this.sz(15))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.palette.textPrimary)
+              if (this.latestVersionFound.length > 0) {
+                Column()
+                  .width(8)
+                  .height(8)
+                  .borderRadius(4)
+                  .backgroundColor(this.palette.danger)
+              }
+            }
+            Text(
+              this.isCheckingUpdate
+                ? this.strings.checkingUpdate
+                : (this.latestVersionFound.length > 0
+                    ? `${this.strings.newVersionFoundLabel}: v${this.latestVersionFound}`
+                    : this.strings.clickToCheckUpdate)
+            )
+              .fontSize(this.sz(12))
+              .fontColor(this.latestVersionFound.length > 0 ? this.palette.accent : this.palette.textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          if (this.isCheckingUpdate) {
+            LoadingProgress().width(18).height(18).color(this.palette.accent)
+          } else {
+            Text(`v${APP_VERSION_NAME} (HarmonyOS NEXT)`).fontSize(this.sz(13.5)).fontColor(this.palette.textMuted)
+            Text('›').fontSize(19).fontColor(this.palette.textMuted)
+          }
         }
-        .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+        .width('100%')
+        .constraintSize({ minHeight: 56 })
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .backgroundColor(this.resolveBg('help_check_update', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+        .enabled(!this.isCheckingUpdate)
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          if (!this.isCheckingUpdate) {
+            this.handleHover('help_check_update', isHover);
+          }
+        })
+        .onTouch((ev: TouchEvent) => {
+          if (!this.isCheckingUpdate) {
+            this.handleTouch('help_check_update', ev);
+          }
+        })
+        .onClick(() => {
+          this.onCheckUpdate();
+        })
+
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
         Row() {
           Text(this.strings.coreVersionLabel).fontSize(this.sz(15)).fontColor(this.palette.textPrimary).layoutWeight(1)
           Text(this.coreVersion).fontSize(this.sz(13.5)).fontColor(this.palette.accent)
         }
         .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        SettingSwitchRow({
+          title: this.strings.autoCheckUpdateTitle,
+          desc: this.strings.autoCheckUpdateSub,
+          isOn: this.prefs.autoCheckUpdate,
+          isEnabled: true,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onToggle: (val: boolean) => {
+            const next = this.prefs.clone();
+            next.autoCheckUpdate = val;
+            this.onUpdatePrefs(next);
+          }
+        })
       }
       .width('100%')
       .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
+      .clip(true)
       .border({ width: 1, color: this.palette.border })
 
       Column() {
@@ -2323,55 +2609,80 @@ export struct SettingsView {
         .width('100%')
         .height('100%')
         .backgroundColor(this.palette.bgOverlay)
-        .onClick(() => { this.editDialogField = ''; })
+        .onClick(() => {
+          this.editDialogField = '';
+          this.clearHover();
+        })
 
-      Column({ space: 14 }) {
-        Text(this.editDialogTitle)
-          .fontSize(this.sz(16.5))
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.palette.textPrimary)
-          .alignSelf(ItemAlign.Start)
+      Column() {
+        Scroll() {
+          Column({ space: 14 }) {
+            Text(this.editDialogTitle)
+              .fontSize(this.sz(16.5))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette.textPrimary)
+              .alignSelf(ItemAlign.Start)
 
-        TextInput({ text: this.editDialogValue })
-          .height(42)
-          .type(this.editDialogNumeric ? InputType.Number : InputType.Normal)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textPrimary)
-          .backgroundColor(this.palette.bgInput)
-          .borderRadius(12)
-          .padding({ left: 12, right: 12 })
-          .onChange((v: string) => {
-            this.editDialogValue = v;
-          })
+            TextInput({ text: this.editDialogValue })
+              .height(42)
+              .type(this.editDialogNumeric ? InputType.Number : InputType.Normal)
+              .fontSize(this.sz(14))
+              .fontColor(this.palette.textPrimary)
+              .backgroundColor(this.palette.bgInput)
+              .borderRadius(12)
+              .padding({ left: 12, right: 12 })
+              .onChange((v: string) => {
+                this.editDialogValue = v;
+              })
 
-        Row({ space: 10 }) {
-          Button(this.strings.cancel)
-            .layoutWeight(1)
-            .height(40)
-            .fontColor(this.palette.textSecondary)
-            .backgroundColor(this.pressedKey === 'edit_cancel' ? this.palette.bgPressed : this.palette.bgInput)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('edit_cancel', ev);
-            })
-            .onClick(() => { this.editDialogField = ''; })
-          Button(this.strings.confirm)
-            .layoutWeight(1)
-            .height(40)
-            .fontColor('#FFFFFF')
-            .backgroundColor(this.pressedKey === 'edit_confirm' ? this.palette.bgAccentPressed : this.palette.accent)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('edit_confirm', ev);
-            })
-            .onClick(() => { this.commitFieldEditor(); })
+            Row({ space: 10 }) {
+              Button(this.strings.cancel)
+                .layoutWeight(1)
+                .height(40)
+                .fontColor(this.palette.textSecondary)
+                .backgroundColor(this.resolveBg('edit_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('edit_cancel', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('edit_cancel', ev);
+                })
+                .onClick(() => {
+                  this.editDialogField = '';
+                  this.clearHover();
+                })
+              Button(this.strings.confirm)
+                .layoutWeight(1)
+                .height(40)
+                .fontColor('#FFFFFF')
+                .backgroundColor(this.resolveBg('edit_confirm', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('edit_confirm', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('edit_confirm', ev);
+                })
+                .onClick(() => {
+                  this.clearHover();
+                  this.commitFieldEditor();
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
         }
         .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
       }
       .width('86%')
-      .constraintSize({ maxWidth: 380 })
+      .constraintSize({ maxWidth: 380, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
       .backgroundColor(this.palette.bgCard)
@@ -2388,48 +2699,75 @@ export struct SettingsView {
         .width('100%')
         .height('100%')
         .backgroundColor(this.palette.bgOverlay)
-        .onClick(() => { this.showResetModal = false; })
+        .onClick(() => {
+          this.showResetModal = false;
+          this.clearHover();
+        })
 
-      Column({ space: 14 }) {
-        Text(this.strings.resetOverride)
-          .fontSize(this.sz(17))
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.palette.textPrimary)
-        Text(this.strings.resetOverrideConfirm)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textSecondary)
-        Row({ space: 10 }) {
-          Button(this.strings.cancel)
-            .layoutWeight(1)
-            .height(40)
-            .fontColor(this.palette.textSecondary)
-            .backgroundColor(this.pressedKey === 'reset_ov_cancel' ? this.palette.bgPressed : this.palette.bgInput)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('reset_ov_cancel', ev);
-            })
-            .onClick(() => { this.showResetModal = false; })
-          Button(this.strings.confirm)
-            .layoutWeight(1)
-            .height(40)
-            .fontColor('#FFFFFF')
-            .backgroundColor(this.pressedKey === 'reset_ov_confirm' ? this.palette.bgDangerPressed : this.palette.danger)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('reset_ov_confirm', ev);
-            })
-            .onClick(() => {
-              this.showResetModal = false;
-              this.onResetOverride();
-              showToast(this.getUIContext(), this.strings.applyRestartTip);
-            })
+      Column() {
+        Scroll() {
+          Column({ space: 14 }) {
+            Text(this.strings.resetOverride)
+              .fontSize(this.sz(17))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette.textPrimary)
+            Text(this.strings.resetOverrideConfirm)
+              .fontSize(this.sz(14))
+              .fontColor(this.palette.textSecondary)
+            Row({ space: 10 }) {
+              Button(this.strings.cancel)
+                .layoutWeight(1)
+                .height(40)
+                .fontColor(this.palette.textSecondary)
+                .backgroundColor(
+                  this.resolveBg('reset_ov_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed)
+                )
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('reset_ov_cancel', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('reset_ov_cancel', ev);
+                })
+                .onClick(() => {
+                  this.showResetModal = false;
+                  this.clearHover();
+                })
+              Button(this.strings.confirm)
+                .layoutWeight(1)
+                .height(40)
+                .fontColor('#FFFFFF')
+                .backgroundColor(
+                  this.resolveBg('reset_ov_confirm', this.palette.danger, this.palette.bgDangerHover, this.palette.bgDangerPressed)
+                )
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('reset_ov_confirm', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('reset_ov_confirm', ev);
+                })
+                .onClick(() => {
+                  this.showResetModal = false;
+                  this.clearHover();
+                  this.onResetOverride();
+                  showToast(this.getUIContext(), this.strings.applyRestartTip);
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
         }
         .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
       }
       .width('86%')
-      .constraintSize({ maxWidth: 360 })
+      .constraintSize({ maxWidth: 360, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
       .backgroundColor(this.palette.bgCard)
@@ -2446,62 +2784,88 @@ export struct SettingsView {
         .width('100%')
         .height('100%')
         .backgroundColor(this.palette.bgOverlay)
-        .onClick(() => { this.selectDialogField = ''; })
+        .onClick(() => {
+          this.selectDialogField = '';
+          this.clearHover();
+        })
 
-      Column({ space: 8 }) {
-        Text(this.selectDialogTitle)
-          .fontSize(this.sz(16.5))
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.palette.textPrimary)
-          .alignSelf(ItemAlign.Start)
-          .padding({ bottom: 4 })
+      Column() {
+        Scroll() {
+          Column({ space: 8 }) {
+            Text(this.selectDialogTitle)
+              .fontSize(this.sz(16.5))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette.textPrimary)
+              .alignSelf(ItemAlign.Start)
+              .padding({ bottom: 4 })
 
-        ForEach(this.selectDialogOptions, (opt: [string, string]) => {
-          Row({ space: 10 }) {
-            Text(opt[1])
-              .fontSize(this.sz(14.5))
-              .fontWeight(this.selectDialogCurrent === opt[0] ? 600 : FontWeight.Normal)
-              .fontColor(this.selectDialogCurrent === opt[0] ? this.palette.accent : this.palette.textPrimary)
-              .layoutWeight(1)
-            if (this.selectDialogCurrent === opt[0]) {
-              Text('✓')
-                .fontSize(this.sz(15))
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.palette.accent)
-            }
+            ForEach(this.selectDialogOptions, (opt: [string, string]) => {
+              Row({ space: 10 }) {
+                Text(opt[1])
+                  .fontSize(this.sz(14.5))
+                  .fontWeight(this.selectDialogCurrent === opt[0] ? 600 : FontWeight.Normal)
+                  .fontColor(this.selectDialogCurrent === opt[0] ? this.palette.accent : this.palette.textPrimary)
+                  .layoutWeight(1)
+                if (this.selectDialogCurrent === opt[0]) {
+                  Text('✓')
+                    .fontSize(this.sz(15))
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.palette.accent)
+                }
+              }
+              .width('100%')
+              .height(44)
+              .padding({ left: 14, right: 14 })
+              .borderRadius(12)
+              .backgroundColor(
+                this.resolveBg(
+                  `opt_${opt[0]}`,
+                  this.selectDialogCurrent === opt[0] ? this.palette.bgChipActive : this.palette.bgInput,
+                  this.selectDialogCurrent === opt[0] ? this.palette.bgChipActiveHover : this.palette.bgHover,
+                  this.palette.bgPressed
+                )
+              )
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover(`opt_${opt[0]}`, isHover);
+              })
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch(`opt_${opt[0]}`, ev);
+              })
+              .onClick(() => {
+                this.clearHover();
+                this.commitOptionSelection(opt[0]);
+              })
+            }, (opt: [string, string]) => `${opt[0]}_${opt[1]}`)
+
+            Button(this.strings.cancel)
+              .width('100%')
+              .height(40)
+              .margin({ top: 4 })
+              .fontColor(this.palette.textSecondary)
+              .backgroundColor(this.resolveBg('opt_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
+              .borderRadius(12)
+              .stateEffect(false)
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover('opt_cancel', isHover);
+              })
+              .onTouch((ev: TouchEvent) => {
+                this.handleTouch('opt_cancel', ev);
+              })
+              .onClick(() => {
+                this.selectDialogField = '';
+                this.clearHover();
+              })
           }
           .width('100%')
-          .height(44)
-          .padding({ left: 14, right: 14 })
-          .borderRadius(12)
-          .backgroundColor(
-            this.pressedKey === `opt_${opt[0]}`
-              ? this.palette.bgPressed
-              : (this.selectDialogCurrent === opt[0] ? this.palette.bgChipActive : this.palette.bgInput)
-          )
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch(`opt_${opt[0]}`, ev);
-          })
-          .onClick(() => {
-            this.commitOptionSelection(opt[0]);
-          })
-        }, (opt: [string, string]) => `${opt[0]}_${opt[1]}`)
-
-        Button(this.strings.cancel)
-          .width('100%')
-          .height(40)
-          .margin({ top: 4 })
-          .fontColor(this.palette.textSecondary)
-          .backgroundColor(this.pressedKey === 'opt_cancel' ? this.palette.bgPressed : this.palette.bgInput)
-          .borderRadius(12)
-          .stateEffect(false)
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('opt_cancel', ev);
-          })
-          .onClick(() => { this.selectDialogField = ''; })
+        }
+        .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
       }
       .width('86%')
-      .constraintSize({ maxWidth: 380 })
+      .constraintSize({ maxWidth: 380, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
       .backgroundColor(this.palette.bgCard)
@@ -2518,48 +2882,75 @@ export struct SettingsView {
         .width('100%')
         .height('100%')
         .backgroundColor(this.palette.bgOverlay)
-        .onClick(() => { this.showResetMetaModal = false; })
+        .onClick(() => {
+          this.showResetMetaModal = false;
+          this.clearHover();
+        })
 
-      Column({ space: 14 }) {
-        Text(this.strings.resetMeta)
-          .fontSize(this.sz(17))
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.palette.textPrimary)
-        Text(this.strings.resetMetaConfirm)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textSecondary)
-        Row({ space: 10 }) {
-          Button(this.strings.cancel)
-            .layoutWeight(1)
-            .height(40)
-            .fontColor(this.palette.textSecondary)
-            .backgroundColor(this.pressedKey === 'reset_meta_cancel' ? this.palette.bgPressed : this.palette.bgInput)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('reset_meta_cancel', ev);
-            })
-            .onClick(() => { this.showResetMetaModal = false; })
-          Button(this.strings.confirm)
-            .layoutWeight(1)
-            .height(40)
-            .fontColor('#FFFFFF')
-            .backgroundColor(this.pressedKey === 'reset_meta_confirm' ? this.palette.bgDangerPressed : this.palette.danger)
-            .borderRadius(12)
-            .stateEffect(false)
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('reset_meta_confirm', ev);
-            })
-            .onClick(() => {
-              this.showResetMetaModal = false;
-              this.onResetMeta();
-              this.notifyRestartIfNeeded();
-            })
+      Column() {
+        Scroll() {
+          Column({ space: 14 }) {
+            Text(this.strings.resetMeta)
+              .fontSize(this.sz(17))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette.textPrimary)
+            Text(this.strings.resetMetaConfirm)
+              .fontSize(this.sz(14))
+              .fontColor(this.palette.textSecondary)
+            Row({ space: 10 }) {
+              Button(this.strings.cancel)
+                .layoutWeight(1)
+                .height(40)
+                .fontColor(this.palette.textSecondary)
+                .backgroundColor(
+                  this.resolveBg('reset_meta_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed)
+                )
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('reset_meta_cancel', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('reset_meta_cancel', ev);
+                })
+                .onClick(() => {
+                  this.showResetMetaModal = false;
+                  this.clearHover();
+                })
+              Button(this.strings.confirm)
+                .layoutWeight(1)
+                .height(40)
+                .fontColor('#FFFFFF')
+                .backgroundColor(
+                  this.resolveBg('reset_meta_confirm', this.palette.danger, this.palette.bgDangerHover, this.palette.bgDangerPressed)
+                )
+                .borderRadius(12)
+                .stateEffect(false)
+                .hoverEffect(HoverEffect.None)
+                .onHover((isHover: boolean) => {
+                  this.handleHover('reset_meta_confirm', isHover);
+                })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleTouch('reset_meta_confirm', ev);
+                })
+                .onClick(() => {
+                  this.showResetMetaModal = false;
+                  this.clearHover();
+                  this.onResetMeta();
+                  this.notifyRestartIfNeeded();
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
         }
         .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
       }
       .width('86%')
-      .constraintSize({ maxWidth: 360 })
+      .constraintSize({ maxWidth: 360, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
       .backgroundColor(this.palette.bgCard)
@@ -2579,11 +2970,16 @@ export struct SettingsView {
               .fontColor(this.palette.textPrimary)
               .padding({ left: 6, right: 10, top: 6, bottom: 6 })
               .borderRadius(10)
-              .backgroundColor(this.pressedKey === 'nav_back' ? this.palette.bgPressed : Color.Transparent)
+              .backgroundColor(this.resolveBg('nav_back', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover('nav_back', isHover);
+              })
               .onTouch((ev: TouchEvent) => {
                 this.handleTouch('nav_back', ev);
               })
               .onClick(() => {
+                this.clearHover();
                 this.goBack();
               })
           }

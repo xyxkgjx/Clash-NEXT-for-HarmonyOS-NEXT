@@ -40,8 +40,10 @@ export struct DashboardView {
   onRefreshActiveProfile: () => void = () => {};
 
   @State private pressedKey: string = '';
+  @State private hoveredKey: string = '';
   private touchStartX: number = 0;
   private touchStartY: number = 0;
+  private hoverStack: string[] = [];
   private canvasSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.canvasSettings);
   private canvasWidth: number = 0;
@@ -69,8 +71,49 @@ export struct DashboardView {
     }
   }
 
+  private handleHover(key: string, isHover: boolean): void {
+    const next: string[] = [];
+    for (let i = 0; i < this.hoverStack.length; i++) {
+      if (this.hoverStack[i] !== key) {
+        next.push(this.hoverStack[i]);
+      }
+    }
+    if (isHover) {
+      next.push(key);
+    }
+    this.hoverStack = next;
+    this.hoveredKey = next.length > 0 ? next[next.length - 1] : '';
+  }
+
+  private resolveBg(
+    key: string,
+    normalBg: ResourceColor,
+    hoverBg: ResourceColor,
+    pressedBg: ResourceColor
+  ): ResourceColor {
+    if (this.pressedKey === key) {
+      return pressedBg;
+    }
+    if (this.hoveredKey === key) {
+      return hoverBg;
+    }
+    return normalBg;
+  }
+
   private sz(base: number): number {
     return Math.round(base * this.fontScale);
+  }
+
+  private getTelemetryTileHeight(): number {
+    return Math.round(58 * Math.max(1.0, this.fontScale));
+  }
+
+  private getInfoCardHeight(): number {
+    return Math.round(134 * Math.max(1.0, this.fontScale));
+  }
+
+  private getQuickActionHeight(): number {
+    return Math.round(74 * Math.max(1.0, this.fontScale));
   }
 
   onHistoryTick(): void {
@@ -282,9 +325,15 @@ export struct DashboardView {
           }
           .padding({ left: 20, right: 20, top: 11, bottom: 11 })
         }
-        .backgroundColor(this.pressedKey === 'hero_vpn' ? '#E2E8F0' : '#FFFFFF')
+        .backgroundColor(this.resolveBg('hero_vpn', '#FFFFFF', '#F1F5F9', '#E2E8F0'))
         .stateEffect(false)
         .enabled(!this.isBusy)
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          if (!this.isBusy) {
+            this.handleHover('hero_vpn', isHover);
+          }
+        })
         .onTouch((ev: TouchEvent) => {
           if (!this.isBusy) {
             this.handleTouch('hero_vpn', ev);
@@ -309,10 +358,17 @@ export struct DashboardView {
         .justifyContent(FlexAlign.Center)
         .borderRadius(10)
         .backgroundColor(
-          this.pressedKey === 'mode_rule'
-            ? (this.currentMode === 'rule' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)')
-            : (this.currentMode === 'rule' ? '#FFFFFF' : 'transparent')
+          this.resolveBg(
+            'mode_rule',
+            this.currentMode === 'rule' ? '#FFFFFF' : 'transparent',
+            this.currentMode === 'rule' ? '#F1F5F9' : 'rgba(255, 255, 255, 0.14)',
+            this.currentMode === 'rule' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)'
+          )
         )
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover('mode_rule', isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch('mode_rule', ev);
         })
@@ -331,10 +387,17 @@ export struct DashboardView {
         .justifyContent(FlexAlign.Center)
         .borderRadius(10)
         .backgroundColor(
-          this.pressedKey === 'mode_global'
-            ? (this.currentMode === 'global' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)')
-            : (this.currentMode === 'global' ? '#FFFFFF' : 'transparent')
+          this.resolveBg(
+            'mode_global',
+            this.currentMode === 'global' ? '#FFFFFF' : 'transparent',
+            this.currentMode === 'global' ? '#F1F5F9' : 'rgba(255, 255, 255, 0.14)',
+            this.currentMode === 'global' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)'
+          )
         )
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover('mode_global', isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch('mode_global', ev);
         })
@@ -353,10 +416,17 @@ export struct DashboardView {
         .justifyContent(FlexAlign.Center)
         .borderRadius(10)
         .backgroundColor(
-          this.pressedKey === 'mode_direct'
-            ? (this.currentMode === 'direct' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)')
-            : (this.currentMode === 'direct' ? '#FFFFFF' : 'transparent')
+          this.resolveBg(
+            'mode_direct',
+            this.currentMode === 'direct' ? '#FFFFFF' : 'transparent',
+            this.currentMode === 'direct' ? '#F1F5F9' : 'rgba(255, 255, 255, 0.14)',
+            this.currentMode === 'direct' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)'
+          )
         )
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover('mode_direct', isHover);
+        })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch('mode_direct', ev);
         })
@@ -434,8 +504,10 @@ export struct DashboardView {
             .maxLines(1)
         }
         .alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center)
         .layoutWeight(1)
-        .padding(10)
+        .height(this.getTelemetryTileHeight())
+        .padding({ left: 10, right: 10 })
         .borderRadius(12)
         .backgroundColor(this.palette.bgElevated)
 
@@ -449,7 +521,9 @@ export struct DashboardView {
             .fontColor(this.palette.textPrimary)
         }
         .alignItems(HorizontalAlign.Start)
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .justifyContent(FlexAlign.Center)
+        .height(this.getTelemetryTileHeight())
+        .padding({ left: 14, right: 14 })
         .borderRadius(12)
         .backgroundColor(this.palette.bgElevated)
 
@@ -463,7 +537,9 @@ export struct DashboardView {
             .fontColor(this.palette.textPrimary)
         }
         .alignItems(HorizontalAlign.Start)
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .justifyContent(FlexAlign.Center)
+        .height(this.getTelemetryTileHeight())
+        .padding({ left: 14, right: 14 })
         .borderRadius(12)
         .backgroundColor(this.palette.bgElevated)
       }
@@ -491,6 +567,8 @@ export struct DashboardView {
           .fontWeight(FontWeight.Medium)
       }
       .width('100%')
+      .height(Math.round(24 * Math.max(1.0, this.fontScale)))
+      .alignItems(VerticalAlign.Center)
 
       if (this.isRunning && this.currentMode === 'direct') {
         Row({ space: 10 }) {
@@ -574,10 +652,16 @@ export struct DashboardView {
       }
     }
     .width('100%')
+    .height(this.getInfoCardHeight())
+    .justifyContent(FlexAlign.SpaceBetween)
     .padding(16)
     .borderRadius(18)
-    .backgroundColor(this.pressedKey === 'dash_current_node' ? this.palette.bgPressed : this.palette.bgCard)
-    .border({ width: 1, color: this.palette.border })
+    .backgroundColor(this.resolveBg('dash_current_node', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed))
+    .border({ width: 1, color: this.hoveredKey === 'dash_current_node' ? this.palette.borderHover : this.palette.border })
+    .hoverEffect(HoverEffect.None)
+    .onHover((isHover: boolean) => {
+      this.handleHover('dash_current_node', isHover);
+    })
     .onTouch((ev: TouchEvent) => {
       this.handleTouch('dash_current_node', ev);
     })
@@ -605,7 +689,11 @@ export struct DashboardView {
               .fontColor(this.palette.accent)
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor(this.pressedKey === 'dash_sub_refresh' ? this.palette.bgPressed : Color.Transparent)
+              .backgroundColor(this.resolveBg('dash_sub_refresh', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => {
+                this.handleHover('dash_sub_refresh', isHover);
+              })
               .onTouch((ev: TouchEvent) => {
                 this.handleTouch('dash_sub_refresh', ev);
               })
@@ -616,6 +704,8 @@ export struct DashboardView {
         }
       }
       .width('100%')
+      .height(Math.round(24 * Math.max(1.0, this.fontScale)))
+      .alignItems(VerticalAlign.Center)
 
       if (this.activeProfile !== null) {
         if (this.activeProfile.total > 0) {
@@ -667,7 +757,11 @@ export struct DashboardView {
           .fontColor(this.palette.textMuted)
           .borderRadius(8)
           .padding({ left: 6, right: 6, top: 4, bottom: 4 })
-          .backgroundColor(this.pressedKey === 'dash_sub_empty' ? this.palette.bgPressed : Color.Transparent)
+          .backgroundColor(this.resolveBg('dash_sub_empty', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean) => {
+            this.handleHover('dash_sub_empty', isHover);
+          })
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('dash_sub_empty', ev);
           })
@@ -677,6 +771,8 @@ export struct DashboardView {
       }
     }
     .width('100%')
+    .height(this.getInfoCardHeight())
+    .justifyContent(FlexAlign.SpaceBetween)
     .padding(16)
     .borderRadius(18)
     .backgroundColor(this.palette.bgCard)
@@ -689,6 +785,8 @@ export struct DashboardView {
       Text(icon)
         .fontSize(this.sz(19))
         .fontColor(this.palette.accent)
+        .height(Math.round(24 * Math.max(1.0, this.fontScale)))
+        .textAlign(TextAlign.Center)
       Text(label)
         .fontSize(this.sz(12.5))
         .fontWeight(FontWeight.Medium)
@@ -697,10 +795,16 @@ export struct DashboardView {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .layoutWeight(1)
-    .padding({ top: 14, bottom: 14, left: 6, right: 6 })
+    .height(this.getQuickActionHeight())
+    .justifyContent(FlexAlign.Center)
+    .padding({ left: 6, right: 6 })
     .borderRadius(16)
-    .backgroundColor(this.pressedKey === key ? this.palette.bgPressed : this.palette.bgCard)
-    .border({ width: 1, color: this.palette.border })
+    .backgroundColor(this.resolveBg(key, this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed))
+    .border({ width: 1, color: this.hoveredKey === key ? this.palette.borderHover : this.palette.border })
+    .hoverEffect(HoverEffect.None)
+    .onHover((isHover: boolean) => {
+      this.handleHover(key, isHover);
+    })
     .onTouch((ev: TouchEvent) => {
       this.handleTouch(key, ev);
     })

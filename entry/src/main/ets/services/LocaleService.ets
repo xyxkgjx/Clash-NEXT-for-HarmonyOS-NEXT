@@ -521,9 +521,26 @@ export class LocaleService {
       vpnErrInvalidParam: pick(raw, fb.vpnErrInvalidParam, 'vpnErrInvalidParam'),
       vpnErrCoreConfig: pick(raw, fb.vpnErrCoreConfig, 'vpnErrCoreConfig'),
       vpnErrTimeout: pick(raw, fb.vpnErrTimeout, 'vpnErrTimeout'),
+      vpnErrAppNetworkBlocked: pick(raw, fb.vpnErrAppNetworkBlocked, 'vpnErrAppNetworkBlocked'),
+      vpnErrNoNetwork: pick(raw, fb.vpnErrNoNetwork, 'vpnErrNoNetwork'),
+      vpnErrServiceUnavail: pick(raw, fb.vpnErrServiceUnavail, 'vpnErrServiceUnavail'),
       vpnErrUnknown: pick(raw, fb.vpnErrUnknown, 'vpnErrUnknown'),
       vpnErrDetailLabel: pick(raw, fb.vpnErrDetailLabel, 'vpnErrDetailLabel'),
-      gotItBtn: pick(raw, fb.gotItBtn, 'gotItBtn')
+      gotItBtn: pick(raw, fb.gotItBtn, 'gotItBtn'),
+      autoCheckUpdateTitle: pick(raw, fb.autoCheckUpdateTitle, 'autoCheckUpdateTitle'),
+      autoCheckUpdateSub: pick(raw, fb.autoCheckUpdateSub, 'autoCheckUpdateSub'),
+      clickToCheckUpdate: pick(raw, fb.clickToCheckUpdate, 'clickToCheckUpdate'),
+      checkingUpdate: pick(raw, fb.checkingUpdate, 'checkingUpdate'),
+      newVersionFoundLabel: pick(raw, fb.newVersionFoundLabel, 'newVersionFoundLabel'),
+      updateAvailableTitle: pick(raw, fb.updateAvailableTitle, 'updateAvailableTitle'),
+      updateCurrentVersionLabel: pick(raw, fb.updateCurrentVersionLabel, 'updateCurrentVersionLabel'),
+      updateLatestVersionLabel: pick(raw, fb.updateLatestVersionLabel, 'updateLatestVersionLabel'),
+      updateReleaseNotesLabel: pick(raw, fb.updateReleaseNotesLabel, 'updateReleaseNotesLabel'),
+      updateNoNotes: pick(raw, fb.updateNoNotes, 'updateNoNotes'),
+      updateGoDownload: pick(raw, fb.updateGoDownload, 'updateGoDownload'),
+      updateLater: pick(raw, fb.updateLater, 'updateLater'),
+      updateAlreadyLatest: pick(raw, fb.updateAlreadyLatest, 'updateAlreadyLatest'),
+      updateCheckFailed: pick(raw, fb.updateCheckFailed, 'updateCheckFailed')
     };
   }
 }

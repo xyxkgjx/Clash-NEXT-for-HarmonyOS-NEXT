@@ -33,6 +33,9 @@ interface SerializedPreferences {
   testUrl?: string;
   selectedMode?: string;
   railCollapsed?: boolean;
+  logsPaused?: boolean;
+  noticeTitle?: string;
+  autoCheckUpdate?: boolean;
 }
 
 interface SerializedNetwork {
@@ -128,6 +131,7 @@ interface SerializedVpnState {
   activeProfileName?: string;
   mode?: string;
   error?: string;
+  desiredRunning?: boolean;
 }
 
 export class StorageService {
@@ -235,6 +239,15 @@ export class StorageService {
       if (p.railCollapsed !== undefined) {
         out.railCollapsed = p.railCollapsed === true;
       }
+      if (p.logsPaused !== undefined) {
+        out.logsPaused = p.logsPaused === true;
+      }
+      if (p.noticeTitle !== undefined && p.noticeTitle.length > 0) {
+        out.noticeTitle = p.noticeTitle;
+      }
+      if (p.autoCheckUpdate !== undefined) {
+        out.autoCheckUpdate = p.autoCheckUpdate === true;
+      }
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'parse preferences failed');
     }
@@ -252,7 +265,10 @@ export class StorageService {
       proxySort: pref.proxySort,
       testUrl: pref.testUrl,
       selectedMode: pref.selectedMode,
-      railCollapsed: pref.railCollapsed
+      railCollapsed: pref.railCollapsed,
+      logsPaused: pref.logsPaused,
+      noticeTitle: pref.noticeTitle,
+      autoCheckUpdate: pref.autoCheckUpdate
     };
     this.writeTextFile(`${this.filesDir}/config/preferences.json`, JSON.stringify(data));
   }
@@ -553,7 +569,8 @@ export class StorageService {
       activeProfileId: '',
       activeProfileName: '',
       mode: 'rule',
-      error: ''
+      error: '',
+      desiredRunning: false
     };
     const raw = this.readTextFile(`${this.filesDir}/config/vpn_state.json`);
     if (raw.length === 0) {
@@ -572,7 +589,8 @@ export class StorageService {
         activeProfileId: p.activeProfileId ?? '',
         activeProfileName: p.activeProfileName ?? '',
         mode: modeVal,
-        error: p.error ?? ''
+        error: p.error ?? '',
+        desiredRunning: p.desiredRunning === true
       };
     } catch (e) {
       return empty;
