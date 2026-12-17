@@ -84,7 +84,7 @@ int32_t RefreshPhysicalNetwork() {
             }
             int score = BearerPriority(caps) * 10;
             if (HasCapability(caps, NETCONN_NET_CAPABILITY_VALIDATED)) {
-                score += 5;
+                score += 100;
             }
             if (HasCapability(caps, NETCONN_NET_CAPABILITY_NOT_VPN)) {
                 score += 2;

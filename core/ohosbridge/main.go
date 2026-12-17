@@ -26,7 +26,9 @@ import (
 
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/geodata"
+	"github.com/metacubex/mihomo/component/iface"
 	"github.com/metacubex/mihomo/component/process"
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	Cst "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
@@ -145,9 +147,9 @@ var (
 	isRunning   bool
 	startedAt   time.Time
 
-	logMu      sync.Mutex
-	logSeq     int64
-	logRing    = make([]logEntry, 0, maxLogEntries)
+	logMu   sync.Mutex
+	logSeq  int64
+	logRing = make([]logEntry, 0, maxLogEntries)
 )
 
 func appendLog(level, payload string) {
@@ -676,6 +678,8 @@ func ClashStart(paramsJson *C.char) *C.char {
 
 	stopAllInternal()
 	statistic.DefaultManager.ResetStatistic()
+	iface.FlushCache()
+	resolver.ClearCache()
 
 	if err := loadAndApplyConfig(p); err != nil {
 		return C.CString(err.Error())
@@ -725,8 +729,21 @@ func ClashReloadConfig(paramsJson *C.char) *C.char {
 	if err := loadAndApplyConfig(p); err != nil {
 		return C.CString(err.Error())
 	}
+	// Existing streams still use the outbound selected by the previous configuration.
+	ClashNetworkChanged()
 	log.Infoln("[OHOS] Configuration hot-reloaded")
 	return nil
+}
+
+//export ClashNetworkChanged
+func ClashNetworkChanged() {
+	iface.FlushCache()
+	resolver.ClearCache()
+	resolver.ResetConnection()
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
+		_ = c.Close()
+		return true
+	})
 }
 
 //export ClashValidateConfig

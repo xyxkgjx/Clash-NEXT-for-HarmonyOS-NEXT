@@ -24,6 +24,9 @@ const TAG = 'ClashStorage';
 
 interface SerializedPreferences {
   themeMode?: string;
+  colorfulBackground?: boolean;
+  liquidGlass?: boolean;
+  transparency?: number;
   languageMode?: string;
   fontScale?: number;
   autoRestart?: boolean;
@@ -134,6 +137,24 @@ interface SerializedVpnState {
   desiredRunning?: boolean;
 }
 
+export interface TrafficLedger {
+  session: number;
+  up: number;
+  down: number;
+  todayUp: number;
+  todayDown: number;
+  date: string;
+  lastUp: number;
+  lastDown: number;
+}
+
+export interface ReloadRequest {
+  token: number;
+  session: number;
+  profileId: string;
+  result: string;
+}
+
 export class StorageService {
   private filesDir: string = '';
 
@@ -199,6 +220,67 @@ export class StorageService {
     }
   }
 
+  private replaceJson(name: string, value: Object): void {
+    const path = `${this.filesDir}/config/${name}.json`;
+    const temp = path + '.tmp';
+    try {
+      const file = fs.openSync(temp, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
+      try {
+        fs.writeSync(file.fd, JSON.stringify(value));
+      } finally {
+        fs.closeSync(file);
+      }
+      fs.renameSync(temp, path);
+    } catch (err) {
+      throw new Error('Unable to persist ' + name);
+    }
+  }
+
+  readReload(reply: boolean): ReloadRequest | null {
+    const name = reply ? 'reload_reply' : 'reload';
+    const raw = this.readTextFile(`${this.filesDir}/config/${name}.json`);
+    if (!raw) { return null; }
+    try { return JSON.parse(raw) as ReloadRequest; } catch (e) { return null; }
+  }
+
+  writeReload(request: ReloadRequest, reply: boolean): void {
+    this.replaceJson(reply ? 'reload_reply' : 'reload', request);
+  }
+
+  traffic(): TrafficLedger {
+    const today = new Date().toDateString();
+    const raw = this.readTextFile(`${this.filesDir}/config/traffic.json`);
+    if (raw) {
+      try {
+        const data = JSON.parse(raw) as TrafficLedger;
+        if (data.date !== today) {
+          data.todayUp = 0;
+          data.todayDown = 0;
+          data.date = today;
+        }
+        return data;
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'Invalid traffic data');
+      }
+    }
+    return { session: 0, date: today, up: 0, down: 0, todayUp: 0, todayDown: 0, lastUp: 0, lastDown: 0 };
+  }
+
+  // The VPN extension is the sole writer. Project live totals in the UI without double counting.
+  addTraffic(data: TrafficLedger, session: number, up: number, down: number, save: boolean): TrafficLedger {
+    const du = session === data.session ? Math.max(0, up - data.lastUp) : up;
+    const dd = session === data.session ? Math.max(0, down - data.lastDown) : down;
+    data.todayUp += du;
+    data.todayDown += dd;
+    data.up += du;
+    data.down += dd;
+    data.session = session;
+    data.lastUp = up;
+    data.lastDown = down;
+    if (save && (du > 0 || dd > 0)) { this.replaceJson('traffic', data); }
+    return data;
+  }
+
   loadPreferences(): AppPreferences {
     const out = new AppPreferences();
     const raw = this.readTextFile(`${this.filesDir}/config/preferences.json`);
@@ -207,6 +289,11 @@ export class StorageService {
     }
     try {
       const p = JSON.parse(raw) as SerializedPreferences;
+      if (typeof p.colorfulBackground === 'boolean') { out.colorfulBackground = p.colorfulBackground; }
+      if (typeof p.transparency === 'number' && Number.isFinite(p.transparency)) {
+        out.transparency = Math.max(0, Math.min(100, Math.round(p.transparency)));
+      }
+      if (typeof p.liquidGlass === 'boolean') { out.liquidGlass = p.liquidGlass; }
       if (p.themeMode === 'system' || p.themeMode === 'light' || p.themeMode === 'dark') {
         out.themeMode = p.themeMode as ThemeMode;
       }
@@ -257,6 +344,9 @@ export class StorageService {
   savePreferences(pref: AppPreferences): void {
     const data: SerializedPreferences = {
       themeMode: pref.themeMode,
+      colorfulBackground: pref.colorfulBackground,
+      liquidGlass: pref.liquidGlass,
+      transparency: pref.transparency,
       languageMode: pref.languageMode,
       fontScale: pref.fontScale,
       autoRestart: pref.autoRestart,
@@ -365,7 +455,7 @@ export class StorageService {
       if (p.redirectPort !== undefined) { out.redirectPort = p.redirectPort; }
       if (p.tproxyPort !== undefined) { out.tproxyPort = p.tproxyPort; }
       if (p.authentication !== undefined) { out.authentication = p.authentication; }
-      if (p.allowLan !== undefined) { out.allowLan = p.allowLan; }
+      if (p.allowLan !== undefined) { out.allowLan = p.allowLan === 'true' ? 'true' : 'false'; }
       if (p.ipv6 !== undefined) { out.ipv6 = p.ipv6; }
       if (p.bindAddress !== undefined) { out.bindAddress = p.bindAddress; }
       if (p.logLevel !== undefined) { out.logLevel = p.logLevel; }

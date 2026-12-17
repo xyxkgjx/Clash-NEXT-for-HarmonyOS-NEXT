@@ -15,8 +15,9 @@ export type ProxySortMode = 'default' | 'title' | 'delay';
 export type LogLevelFilter = 'all' | 'info' | 'warning' | 'error' | 'debug';
 
 export const APP_BUNDLE_NAME: string = 'com.hmcm.clashmeta';
-export const APP_VERSION_NAME: string = '1.0.1';
+export const APP_VERSION_NAME: string = '1.0.2';
 export const MIHOMO_CORE_VERSION: string = 'mihomo v1.19.35 (af0c8cd6)';
+export const DEFAULT_TRANSPARENCY: number = 40;
 export const DEFAULT_CONTROLLER_PORT: number = 19090;
 export const DEFAULT_TEST_URL: string = 'https://www.gstatic.com/generate_204';
 export const FONT_SCALE_STEPS: number[] = [0.85, 0.92, 1.0, 1.08, 1.16, 1.25];
@@ -115,9 +116,11 @@ export const BYPASS_PRIVATE_ROUTES_V6: Array<[string, number]> = [
 ];
 
 export interface ThemePalette {
+  liquid: boolean;
   isDark: boolean;
   bgPage: string;
   bgRail: string;
+  bgFloating: string;
   bgCard: string;
   bgElevated: string;
   bgInput: string;
@@ -157,15 +160,17 @@ export interface ThemePalette {
 }
 
 export const LIGHT_PALETTE: ThemePalette = {
+  liquid: true,
+  bgFloating: '#DCFFFFFF',
   isDark: false,
   bgPage: '#F4F6FA',
-  bgRail: '#FFFFFF',
-  bgCard: '#FFFFFF',
-  bgElevated: '#F8FAFC',
+  bgRail: '#70FFFFFF',
+  bgCard: '#94FFFFFF',
+  bgElevated: '#8CFFFFFF',
   bgInput: '#EEF1F6',
   bgChip: '#EEF2F7',
   bgChipHover: '#E2E8F0',
-  bgChipActive: '#E5EEFF',
+  bgChipActive: '#7BAACEFF',
   bgChipActiveHover: '#DCE8FF',
   bgHover: '#F1F5F9',
   bgPressed: '#D5DCE8',
@@ -181,7 +186,7 @@ export const LIGHT_PALETTE: ThemePalette = {
   bgDangerSoft: '#FEE2E2',
   textPrimary: '#0F172A',
   textSecondary: '#475569',
-  textMuted: '#8B95A5',
+  textMuted: '#586C85',
   textOnAccent: '#FFFFFF',
   accent: '#2563EB',
   accentSoft: '#DBEAFE',
@@ -191,7 +196,7 @@ export const LIGHT_PALETTE: ThemePalette = {
   border: '#E2E8F0',
   borderHover: '#CBD5E1',
   borderActive: '#93C5FD',
-  divider: '#EDF2F7',
+  divider: '#1A365E92',
   heroStart: '#1D4ED8',
   heroEnd: '#0EA5E9',
   heroIdleStart: '#334155',
@@ -199,15 +204,17 @@ export const LIGHT_PALETTE: ThemePalette = {
 };
 
 export const DARK_PALETTE: ThemePalette = {
+  liquid: true,
+  bgFloating: '#DC19263A',
   isDark: true,
   bgPage: '#0D1117',
-  bgRail: '#131820',
-  bgCard: '#161B22',
-  bgElevated: '#1C222B',
+  bgRail: '#78132034',
+  bgCard: '#A3213045',
+  bgElevated: '#8631455D',
   bgInput: '#212733',
   bgChip: '#212834',
   bgChipHover: '#2B3342',
-  bgChipActive: '#1A3058',
+  bgChipActive: '#86426195',
   bgChipActiveHover: '#203B6B',
   bgHover: '#1F2633',
   bgPressed: '#343D4F',
@@ -223,7 +230,7 @@ export const DARK_PALETTE: ThemePalette = {
   bgDangerSoft: '#35171A',
   textPrimary: '#F0F6FC',
   textSecondary: '#9BA6B8',
-  textMuted: '#687385',
+  textMuted: '#A0B3CC',
   textOnAccent: '#FFFFFF',
   accent: '#3B82F6',
   accentSoft: '#1E3A6E',
@@ -233,7 +240,7 @@ export const DARK_PALETTE: ThemePalette = {
   border: '#262E3B',
   borderHover: '#384357',
   borderActive: '#3B82F6',
-  divider: '#212834',
+  divider: '#25BCDAFF',
   heroStart: '#1E40AF',
   heroEnd: '#0284C7',
   heroIdleStart: '#1E2430',
@@ -340,6 +347,9 @@ export interface RuntimeVpnState {
 
 export class AppPreferences {
   themeMode: ThemeMode = 'system';
+  colorfulBackground: boolean = true;
+  liquidGlass: boolean = true;
+  transparency: number = DEFAULT_TRANSPARENCY;
   languageMode: LanguageMode = 'system';
   fontScale: number = 1.0;
   autoRestart: boolean = false;
@@ -356,6 +366,9 @@ export class AppPreferences {
   clone(): AppPreferences {
     const c = new AppPreferences();
     c.themeMode = this.themeMode;
+    c.colorfulBackground = this.colorfulBackground;
+    c.liquidGlass = this.liquidGlass;
+    c.transparency = this.transparency;
     c.languageMode = this.languageMode;
     c.fontScale = this.fontScale;
     c.autoRestart = this.autoRestart;
@@ -407,7 +420,7 @@ export class OverrideSettings {
   redirectPort: number = -1;
   tproxyPort: number = -1;
   authentication: string = '';
-  allowLan: string = 'default'; // 'default' | 'true' | 'false'
+  allowLan: string = 'false'; // 'default' | 'true' | 'false'
   ipv6: string = 'default';
   bindAddress: string = '';
   logLevel: string = 'default'; // 'default' | 'info' | 'warning' | 'error' | 'debug' | 'silent'

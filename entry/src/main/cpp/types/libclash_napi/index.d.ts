@@ -23,4 +23,7 @@ export const queryTraffic: () => TrafficResult;
 export const queryLogs: (sinceSeq: number, maxCount: number) => string;
 export const setMode: (mode: string) => number;
 export const getCoreVersion: () => string;
+// Comma-separated local IPv4|peer subnet pairs.
+export const lanAddresses: () => string;
+export const networkChanged: () => number;
 export const refreshPhysicalNetwork: () => number;

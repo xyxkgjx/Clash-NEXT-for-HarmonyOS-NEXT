@@ -1,4 +1,5 @@
-﻿import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
+﻿import { GlassSurface, MenuAnchor, surfaceTint } from '../components/Glass';
+import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { connection, vpnExtension } from '@kit.NetworkKit';
 import { window } from '@kit.ArkUI';
@@ -37,11 +38,12 @@ import { ensureGeoAssets, getClashHomeDir, getGeoAssetStatuses, importCustomGeoF
 import { localeService, resolveLocaleCode } from '../services/LocaleService';
 import { notificationService } from '../services/NotificationService';
 import { profileService } from '../services/ProfileService';
-import { storageService } from '../services/StorageService';
+import { storageService, TrafficLedger, ReloadRequest } from '../services/StorageService';
 import { vpnBackgroundTask } from '../services/VpnBackgroundTask';
 import { UpdateCheckResult, UpdateProxyConfig, updateService } from '../services/UpdateService';
 import { openExternalUrl, showToast } from '../utils/FileHelper';
 import { parseImportDeepLink } from '../utils/DeepLinkHelper';
+import { SlidingSelection } from '../components/SlidingSelection';
 import { DashboardView } from '../components/DashboardView';
 import { LogsView } from '../components/LogsView';
 import { MarkdownView } from '../components/MarkdownView';
@@ -65,7 +67,8 @@ struct Index {
   @StorageProp('isForeground') @Watch('onForegroundChanged') isForeground: boolean = true;
   @StorageProp('pendingDeepLinkSeq') @Watch('onPendingDeepLinkChanged') pendingDeepLinkSeq: number = 0;
 
-  @State private activeTab: NavTab = 'dashboard';
+  @Provide sharedMenu: MenuAnchor = new MenuAnchor();
+  @State @Watch('onTabChanged') private activeTab: NavTab = 'dashboard';
   @State private settingsSubPage: string = '';
   @State private rootWidthVp: number = 0;
   @State private rootHeightVp: number = 0;
@@ -82,8 +85,12 @@ struct Index {
   @State private strings: AppLocaleStrings = ZH_STRINGS;
   @State private coreVersion: string = MIHOMO_CORE_VERSION;
 
+  @State private ledger: TrafficLedger = { session: 0, date: '', up: 0, down: 0, todayUp: 0, todayDown: 0, lastUp: 0, lastDown: 0 };
   @State private isRunning: boolean = false;
   @State private isBusy: boolean = false;
+  @State private applyingTitle: string = '';
+  @State private applyingTarget: string = '';
+  @State private applyingSeconds: number = 0;
   @State private currentMode: TunnelMode = 'rule';
   @State private snapshot: TrafficSnapshot = {
     running: false,
@@ -144,6 +151,7 @@ struct Index {
     localeService.init(context);
     vpnBackgroundTask.init(context);
 
+    this.ledger = storageService.traffic();
     this.prefs = storageService.loadPreferences();
     this.logsPaused = this.prefs.logsPaused;
     this.currentMode = this.prefs.selectedMode;
@@ -289,7 +297,24 @@ struct Index {
     } else {
       dark = this.systemColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     }
-    this.palette = dark ? DARK_PALETTE : LIGHT_PALETTE;
+    const palette = JSON.parse(JSON.stringify(dark ? DARK_PALETTE : LIGHT_PALETTE)) as ThemePalette;
+    palette.liquid = this.prefs.liquidGlass;
+    if (palette.liquid) {
+      const amount = this.prefs.transparency;
+      palette.bgCard = surfaceTint(dark ? '192A41' : 'FFFFFF', amount);
+      palette.bgRail = surfaceTint(dark ? '102034' : 'F8FBFF', amount);
+      palette.bgElevated = surfaceTint(dark ? '334961' : 'F6FAFF', amount);
+      palette.bgFloating = surfaceTint(dark ? '19263A' : 'FCFDFF', amount * 0.55);
+      palette.bgChipActive = surfaceTint(dark ? '234C82' : 'BCD9FF', amount * 0.5);
+      palette.border = dark ? '#38C7DDF9' : '#BAFFFFFF';
+    } else {
+      palette.bgCard = dark ? '#161F2F' : '#FFFFFF';
+      palette.bgFloating = palette.bgCard;
+      palette.bgRail = dark ? '#121B2A' : '#F9FBFF';
+      palette.bgElevated = dark ? '#202D42' : '#F1F5FA';
+      palette.bgChipActive = dark ? '#223B60' : '#DFEAFF';
+    }
+    this.palette = palette;
     if (deviceInfo.deviceType !== '2in1') {
       try {
         window.getLastWindow(this.getHostContext()).then((win: window.Window) => {
@@ -316,7 +341,16 @@ struct Index {
     }
   }
 
+  closeMenu(): void {
+    this.sharedMenu = new MenuAnchor();
+  }
+
   onBackPress(): boolean {
+    if (this.sharedMenu.key.length > 0) {
+      this.closeMenu();
+      return true;
+    }
+    if (this.applyingTitle.length > 0) { return true; }
     if (this.updateModalInfo !== null) {
       this.updateModalInfo = null;
       this.clearHover();
@@ -412,6 +446,7 @@ struct Index {
     if (vpnState.running) {
       const vpnNetUp = await this.hasOtherActiveVpn();
       const stats = await this.fetchStatsWithRetry(vpnNetUp ? 5 : 3, 350);
+      if (this.isBusy || storageService.loadVpnState().startedAt !== vpnState.startedAt) { return; }
       if (stats !== null && stats.running) {
         this.consecutiveStatsFails = 0;
         this.isRunning = true;
@@ -421,8 +456,15 @@ struct Index {
         await this.refreshProxiesAndProviders();
         return;
       }
+      // The VPN can outlive a failed loopback request during physical network handover.
+      if (vpnState.desiredRunning && (vpnNetUp || !(await this.hasActiveNonVpnNetwork()))) {
+        this.isRunning = true;
+        this.consecutiveStatsFails = 0;
+        return;
+      }
     }
 
+    if (this.isBusy || storageService.loadVpnState().startedAt !== vpnState.startedAt) { return; }
     if (vpnState.desiredRunning === true && this.prefs.autoRestart === true && (Date.now() - this.lastAutoRecoverAt) > 15000) {
       const otherVpn = await this.hasOtherActiveVpn();
       if (!otherVpn) {
@@ -454,7 +496,7 @@ struct Index {
   }
 
   private async pollTick(): Promise<void> {
-    if (this.pollInFlight) {
+    if (this.pollInFlight || this.isBusy) {
       return;
     }
     this.pollInFlight = true;
@@ -466,6 +508,8 @@ struct Index {
       const stats = await clashApiService.fetchStats();
       if (stats !== null && stats.running) {
         this.consecutiveStatsFails = 0;
+        if (!vpnState.running || this.isBusy) { return; }
+        this.ledger = storageService.addTraffic(storageService.traffic(), vpnState.startedAt, stats.upTotal, stats.downTotal, false);
         const justStarted = !this.isRunning;
         this.isRunning = true;
         if (Date.now() >= this.modeSwitchLockUntil) {
@@ -676,6 +720,7 @@ struct Index {
         });
         await vpnExtension.stopVpnExtensionAbility(want);
         await vpnBackgroundTask.clearNotifications();
+        this.ledger = storageService.traffic();
         this.consecutiveStatsFails = 0;
         this.isRunning = false;
         this.groups = [];
@@ -724,7 +769,7 @@ struct Index {
         }
         return false;
       }
-      await notificationService.ensurePermission(this.getHostContext());
+      if (this.prefs.showTrafficInNotice) { await notificationService.ensurePermission(this.getHostContext()); }
       await vpnBackgroundTask.clearNotifications();
       storageService.saveVpnState({
         running: false,
@@ -945,7 +990,66 @@ struct Index {
     await this.refreshProxiesAndProviders();
   }
 
-  private handleActivateProfile(id: string): void {
+  private async applyLive(id: string, action: string = 'refresh'): Promise<boolean> {
+    if (this.isBusy) { return false; }
+    if (!this.isRunning) { return true; }
+    this.isBusy = true;
+    const english = this.resolvedLocale.startsWith('en');
+    const profile = this.profiles.find((item: ProfileItem) => item.id === id);
+    this.applyingTarget = profile?.name || '';
+    this.applyingSeconds = 0;
+    this.applyingTitle = action === 'switch' ? (english ? 'Switching profile…' : '正在切换配置…') :
+      (action === 'lan' ? (english ? 'Updating LAN sharing…' : '正在更新局域网共享…') :
+        (english ? 'Applying profile…' : '正在应用配置…'));
+    const started = Date.now();
+    try {
+      const state = storageService.loadVpnState();
+      const request: ReloadRequest = { token: Date.now(), session: state.startedAt, profileId: id, result: '' };
+      storageService.writeReload(request, false);
+      for (let i = 0; i < 150; i++) {
+        await new Promise<void>(resolve => setTimeout(resolve, 200));
+        this.applyingSeconds = Math.floor((Date.now() - started) / 1000);
+        const reply = storageService.readReload(true);
+        if (!reply || reply.token !== request.token || reply.session !== request.session) { continue; }
+        if (reply.result !== 'ok') { break; }
+        this.groups = [];
+        this.nodeMap = {};
+        this.connections = [];
+        this.activeGroupIndex = 0;
+        this.refreshProxiesAndProviders().catch(() => {});
+        return true;
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'Live reload unavailable');
+    } finally {
+      this.applyingTitle = '';
+      this.applyingTarget = '';
+      this.isBusy = false;
+    }
+    showToast(this.getUIContext(), this.resolvedLocale.startsWith('en') ? 'Could not apply configuration' : '配置应用失败，请检查配置或重启代理');
+    return false;
+  }
+
+  private async saveOverride(next: OverrideSettings): Promise<void> {
+    const prev = this.overrideSettings;
+    const active = this.getActiveProfile();
+    if (this.isBusy) { return; }
+    this.overrideSettings = next;
+    storageService.saveOverrideSettings(next);
+    if (prev.allowLan !== next.allowLan && active && !(await this.applyLive(active.id, 'lan'))) {
+      this.overrideSettings = prev;
+      storageService.saveOverrideSettings(prev);
+    }
+  }
+
+  private async handleActivateProfile(id: string): Promise<void> {
+    if (this.isBusy || this.getActiveProfile()?.id === id) { return; }
+    if (this.updatingProfileIds.length > 0) {
+      showToast(this.getUIContext(), this.resolvedLocale.startsWith('en') ?
+        'Wait for the profile update to finish' : '配置正在更新，请稍后再切换');
+      return;
+    }
+    if (!(await this.applyLive(id, 'switch'))) { return; }
     const next: ProfileItem[] = [];
     for (let i = 0; i < this.profiles.length; i++) {
       const p = this.profiles[i];
@@ -986,10 +1090,12 @@ struct Index {
       if (res.ok && res.profile !== null) {
         const next: ProfileItem[] = [];
         for (let i = 0; i < this.profiles.length; i++) {
+          if (this.profiles[i].id === id) { res.profile.active = this.profiles[i].active; }
           next.push(this.profiles[i].id === id ? res.profile : this.profiles[i]);
         }
         this.profiles = next;
         storageService.saveProfiles(next);
+        if (res.profile.active && !(await this.applyLive(id))) { return; }
         showToast(this.getUIContext(), this.strings.profileUpdatedToast);
       } else {
         showToast(this.getUIContext(), `${this.strings.profileUpdateFailedToast}${res.error}`);
@@ -1034,8 +1140,8 @@ struct Index {
     return false;
   }
 
-  private async handleImportLocalFile(name: string): Promise<boolean> {
-    const res = await profileService.importFromLocalFile(this.getHostContext(), name, this.profiles);
+  private async handleImportLocalFile(name: string, uri: string): Promise<boolean> {
+    const res = await profileService.importFromLocalFile(uri, name, this.profiles);
     if (res.ok && res.profile !== null) {
       const next = this.profiles.concat([res.profile]);
       this.profiles = next;
@@ -1106,6 +1212,7 @@ struct Index {
     for (let i = 0; i < this.profiles.length; i++) {
       if (this.profiles[i].id === id) {
         storageService.writeProfileYaml(this.profiles[i].filePath, yamlText);
+        if (this.profiles[i].active) { this.applyLive(id); }
         showToast(this.getUIContext(), this.strings.yamlValidToast);
         break;
       }
@@ -1126,6 +1233,10 @@ struct Index {
   }
 
   private handleDeleteProfile(id: string): void {
+    if (this.isBusy || (this.isRunning && this.getActiveProfile()?.id === id)) {
+      showToast(this.getUIContext(), this.resolvedLocale.startsWith('en') ? 'Switch profiles or stop the proxy first' : '请先切换配置或停止代理');
+      return;
+    }
     const next: ProfileItem[] = [];
     let removedActive = false;
     for (let i = 0; i < this.profiles.length; i++) {
@@ -1311,6 +1422,39 @@ struct Index {
     });
   }
 
+  @State private navPreview: string = '';
+  private readonly tabs: NavTab[] = ['dashboard', 'proxies', 'profiles', 'logs', 'settings'];
+  private previousTab: NavTab = 'dashboard';
+  private pageDirection: number = 1;
+
+  private onTabChanged(): void {
+    this.closeMenu();
+    this.pageDirection = this.tabs.indexOf(this.activeTab) > this.tabs.indexOf(this.previousTab) ? 1 : -1;
+    this.previousTab = this.activeTab;
+  }
+
+  private tabTransitionEffect(): TransitionEffect {
+    const delta = this.pageDirection * 16;
+    const enter = TransitionEffect.translate({
+      x: this.isWideScreen() ? 0 : delta, y: this.isWideScreen() ? delta : 0
+    }).combine(TransitionEffect.opacity(0)).animation({ duration: 210, curve: Curve.EaseOut });
+    return TransitionEffect.asymmetric(enter, TransitionEffect.opacity(0).animation({ duration: 90, curve: Curve.EaseIn }));
+  }
+
+  private selectTab(tab: NavTab): void {
+    this.clearHover();
+    if (tab === 'settings') {
+      this.closeMenu();
+      this.settingsSubPage = '';
+    }
+    this.activeTab = tab;
+    if (tab === 'proxies' && this.isRunning) { this.refreshProxiesAndProviders(); }
+  }
+
+  private previewTab(index: number): void {
+    this.navPreview = index < 0 ? '' : this.tabs[index];
+  }
+
   @Builder
   buildNavRail() {
     Scroll() {
@@ -1409,70 +1553,65 @@ struct Index {
             })
           }
 
-          Column({ space: this.isCompactHeight() ? 4 : 6 }) {
-            ForEach(['dashboard', 'proxies', 'profiles', 'logs', 'settings'], (tab: string) => {
-              Row({ space: this.prefs.railCollapsed ? 0 : 12 }) {
-                Stack({ alignContent: Alignment.TopEnd }) {
-                  Image(this.getNavIconResource(tab as NavTab, this.activeTab === tab))
-                    .width(this.prefs.railCollapsed ? 22 : 20)
-                    .height(this.prefs.railCollapsed ? 22 : 20)
-                    .fillColor(this.activeTab === tab ? this.palette.accent : this.palette.textSecondary)
+          Column() {
+            SlidingSelection({
+              selected: this.tabs.indexOf(this.activeTab), count: this.tabs.length, vertical: true,
+              gap: this.isCompactHeight() ? 4 : 6, itemHeight: this.isCompactHeight() ? 38 : 44,
+              radius: 12, fill: this.palette.bgChipActive, indicatorStroke: this.palette.borderActive,
+              onPreview: (index: number) => this.previewTab(index),
+              onSelect: (index: number) => this.selectTab(this.tabs[index])
+            }) {
+              Column({ space: this.isCompactHeight() ? 4 : 6 }) {
+                ForEach(this.tabs, (tab: string) => {
+                  Row({ space: this.prefs.railCollapsed ? 0 : 12 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image(this.getNavIconResource(tab as NavTab, (this.navPreview || this.activeTab) === tab))
+                        .width(this.prefs.railCollapsed ? 22 : 20)
+                        .height(this.prefs.railCollapsed ? 22 : 20)
+                        .fillColor((this.navPreview || this.activeTab) === tab ? this.palette.accent : this.palette.textSecondary)
 
-                  if (tab === 'settings' && this.latestVersionFound.length > 0) {
-                    Column()
-                      .width(7)
-                      .height(7)
-                      .borderRadius(3.5)
-                      .backgroundColor(this.palette.danger)
-                      .margin({ top: -2, right: -3 })
+                      if (tab === 'settings' && this.latestVersionFound.length > 0) {
+                        Column()
+                          .width(7)
+                          .height(7)
+                          .borderRadius(3.5)
+                          .backgroundColor(this.palette.danger)
+                          .margin({ top: -2, right: -3 })
+                      }
+                    }
+                    if (!this.prefs.railCollapsed) {
+                      Text(this.getNavLabel(tab as NavTab))
+                        .fontSize(this.sz(14.5))
+                        .fontWeight((this.navPreview || this.activeTab) === tab ? 600 : FontWeight.Medium)
+                        .fontColor((this.navPreview || this.activeTab) === tab ? this.palette.accent : this.palette.textPrimary)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                    }
                   }
-                }
-
-                if (!this.prefs.railCollapsed) {
-                  Text(this.getNavLabel(tab as NavTab))
-                    .fontSize(this.sz(14.5))
-                    .fontWeight(this.activeTab === tab ? 600 : FontWeight.Medium)
-                    .fontColor(this.activeTab === tab ? this.palette.accent : this.palette.textPrimary)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                }
+                  .width('100%')
+                  .height(this.isCompactHeight() ? 38 : 44)
+                  .justifyContent(this.prefs.railCollapsed ? FlexAlign.Center : FlexAlign.Start)
+                  .padding(this.prefs.railCollapsed ? 0 : { left: 14, right: 12 })
+                  .borderRadius(12)
+                  .backgroundColor(this.navPreview.length > 0 || this.activeTab === tab ? Color.Transparent :
+                    this.resolveBg(`rail_tab_${tab}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+                  .hoverEffect(HoverEffect.None)
+                  .onHover((isHover: boolean) => {
+                    this.handleHover(`rail_tab_${tab}`, isHover);
+                  })
+                  .onTouch((ev: TouchEvent) => {
+                    this.handleTouch(`rail_tab_${tab}`, ev);
+                  })
+                  .onClick(() => this.selectTab(tab as NavTab))
+                }, (tab: string) => `${tab}_${this.activeTab === tab}_${this.prefs.railCollapsed}_${tab === 'settings' && this.latestVersionFound.length > 0}`)
               }
-              .width(this.prefs.railCollapsed ? 48 : '100%')
-              .height(this.isCompactHeight() ? 38 : 44)
-              .justifyContent(this.prefs.railCollapsed ? FlexAlign.Center : FlexAlign.Start)
-              .padding(this.prefs.railCollapsed ? 0 : { left: 14, right: 12 })
-              .borderRadius(12)
-              .backgroundColor(
-                this.resolveBg(
-                  `rail_tab_${tab}`,
-                  this.activeTab === tab ? this.palette.bgChipActive : Color.Transparent,
-                  this.activeTab === tab ? this.palette.bgChipActiveHover : this.palette.bgHover,
-                  this.palette.bgPressed
-                )
-              )
-              .hoverEffect(HoverEffect.None)
-              .onHover((isHover: boolean) => {
-                this.handleHover(`rail_tab_${tab}`, isHover);
-              })
-              .onTouch((ev: TouchEvent) => {
-                this.handleTouch(`rail_tab_${tab}`, ev);
-              })
-              .onClick(() => {
-                this.clearHover();
-                if (tab === 'settings') {
-                  this.settingsSubPage = '';
-                }
-                this.activeTab = tab as NavTab;
-                if (tab === 'proxies' && this.isRunning) {
-                  this.refreshProxiesAndProviders();
-                }
-              })
-            }, (tab: string) => `${tab}_${this.activeTab === tab}_${this.prefs.railCollapsed}_${tab === 'settings' && this.latestVersionFound.length > 0}`)
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
+            }
           }
-          .width('100%')
-          .alignItems(HorizontalAlign.Center)
-          .padding({ left: 10, right: 10 })
+          .width(this.prefs.railCollapsed ? 48 : '100%')
+          .padding(this.prefs.railCollapsed ? 0 : { left: 10, right: 10 })
         }
         .width('100%')
 
@@ -1629,64 +1768,64 @@ struct Index {
     .height('100%')
     .align(Alignment.Top)
     .scrollBar(BarState.Auto)
-    .backgroundColor(this.palette.bgRail)
-    .border({ width: { right: 1 }, color: this.palette.divider })
+    .attributeModifier(new GlassSurface(this.palette, 'rail', this.palette.bgRail))
   }
 
   @Builder
   buildBottomBar() {
-    Row() {
-      ForEach(['dashboard', 'proxies', 'profiles', 'logs', 'settings'], (tab: string) => {
-        Column({ space: 3 }) {
-          Stack({ alignContent: Alignment.TopEnd }) {
-            Image(this.getNavIconResource(tab as NavTab, this.activeTab === tab))
-              .width(21)
-              .height(21)
-              .fillColor(this.activeTab === tab ? this.palette.accent : this.palette.textMuted)
+    Column() {
+      SlidingSelection({
+        selected: this.tabs.indexOf(this.activeTab), count: this.tabs.length,
+        gap: 8, itemHeight: 54, radius: 10,
+        fill: this.palette.bgChipActive, indicatorStroke: this.palette.borderActive,
+        onPreview: (index: number) => this.previewTab(index),
+        onSelect: (index: number) => this.selectTab(this.tabs[index])
+      }) {
+        Row({ space: 8 }) {
+          ForEach(this.tabs, (tab: string) => {
+            Column({ space: 3 }) {
+              Stack({ alignContent: Alignment.TopEnd }) {
+                Image(this.getNavIconResource(tab as NavTab, (this.navPreview || this.activeTab) === tab))
+                  .width(21)
+                  .height(21)
+                  .fillColor((this.navPreview || this.activeTab) === tab ? this.palette.accent : this.palette.textMuted)
 
-            if (tab === 'settings' && this.latestVersionFound.length > 0) {
-              Column()
-                .width(7)
-                .height(7)
-                .borderRadius(3.5)
-                .backgroundColor(this.palette.danger)
-                .margin({ top: -2, right: -3 })
+                if (tab === 'settings' && this.latestVersionFound.length > 0) {
+                  Column()
+                    .width(7)
+                    .height(7)
+                    .borderRadius(3.5)
+                    .backgroundColor(this.palette.danger)
+                    .margin({ top: -2, right: -3 })
+                }
+              }
+              Text(this.getNavLabel(tab as NavTab))
+                .fontSize(11)
+                .fontWeight((this.navPreview || this.activeTab) === tab ? 600 : FontWeight.Normal)
+                .fontColor((this.navPreview || this.activeTab) === tab ? this.palette.accent : this.palette.textMuted)
             }
-          }
-          Text(this.getNavLabel(tab as NavTab))
-            .fontSize(11)
-            .fontWeight(this.activeTab === tab ? 600 : FontWeight.Normal)
-            .fontColor(this.activeTab === tab ? this.palette.accent : this.palette.textMuted)
+            .layoutWeight(1)
+            .height(54)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(10)
+            .backgroundColor(this.navPreview.length > 0 || this.activeTab === tab ? Color.Transparent :
+              this.resolveBg(`bottom_tab_${tab}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+            .hoverEffect(HoverEffect.None)
+            .onHover((isHover: boolean) => {
+              this.handleHover(`bottom_tab_${tab}`, isHover);
+            })
+            .onTouch((ev: TouchEvent) => {
+              this.handleTouch(`bottom_tab_${tab}`, ev);
+            })
+            .onClick(() => this.selectTab(tab as NavTab))
+          }, (tab: string) => `${tab}_${this.activeTab === tab}_${tab === 'settings' && this.latestVersionFound.length > 0}`)
         }
-        .layoutWeight(1)
-        .height(54)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(10)
-        .margin({ left: 4, right: 4, top: 3, bottom: 3 })
-        .backgroundColor(this.resolveBg(`bottom_tab_${tab}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-        .hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          this.handleHover(`bottom_tab_${tab}`, isHover);
-        })
-        .onTouch((ev: TouchEvent) => {
-          this.handleTouch(`bottom_tab_${tab}`, ev);
-        })
-        .onClick(() => {
-          this.clearHover();
-          if (tab === 'settings') {
-            this.settingsSubPage = '';
-          }
-          this.activeTab = tab as NavTab;
-          if (tab === 'proxies' && this.isRunning) {
-            this.refreshProxiesAndProviders();
-          }
-        })
-      }, (tab: string) => `${tab}_${this.activeTab === tab}_${tab === 'settings' && this.latestVersionFound.length > 0}`)
+        .width('100%')
+      }
     }
     .width('100%')
-    .padding({ bottom: Math.max(6, this.navBarHeight) })
-    .backgroundColor(this.palette.bgRail)
-    .border({ width: { top: 1 }, color: this.palette.divider })
+    .padding({ top: 3, left: 4, right: 4, bottom: 3 + Math.max(6, this.navBarHeight) })
+    .attributeModifier(new GlassSurface(this.palette, 'rail', this.palette.bgRail))
   }
 
   @Builder
@@ -1761,9 +1900,10 @@ struct Index {
         Column().height(this.isCompactHeight() ? 4 : Math.max(8, this.statusBarHeight))
       }
 
-      Column() {
+      Stack() {
         if (this.activeTab === 'dashboard') {
           DashboardView({
+            ledger: this.ledger,
             isRunning: this.isRunning,
             isBusy: this.isBusy,
             currentMode: this.currentMode,
@@ -1813,6 +1953,7 @@ struct Index {
               }
             }
           })
+          .transition(this.tabTransitionEffect())
         } else if (this.activeTab === 'proxies') {
           ProxiesView({
             isRunning: this.isRunning,
@@ -1845,8 +1986,13 @@ struct Index {
             onChangeSortMode: (mode: ProxySortMode) => {
               const next = this.prefs.clone();
               next.proxySort = mode;
+              const changedNotice = next.showTrafficInNotice !== this.prefs.showTrafficInNotice;
               this.prefs = next;
               storageService.savePreferences(next);
+              if (changedNotice && !next.showTrafficInNotice) { vpnBackgroundTask.clearNotifications(); }
+              if (changedNotice && next.showTrafficInNotice && this.isRunning) {
+                notificationService.ensurePermission(this.getHostContext());
+              }
             },
             onUpdateProxyProvider: (name: string) => {
               this.handleUpdateProxyProvider(name);
@@ -1858,6 +2004,7 @@ struct Index {
               this.handleUpdateAllProviders();
             }
           })
+          .transition(this.tabTransitionEffect())
         } else if (this.activeTab === 'profiles') {
           ProfilesView({
             profiles: this.profiles,
@@ -1879,8 +2026,9 @@ struct Index {
             onImportUrl: async (name: string, url: string, intervalMin: number): Promise<boolean> => {
               return await this.handleImportUrl(name, url, intervalMin);
             },
-            onImportLocalFile: async (name: string): Promise<boolean> => {
-              return await this.handleImportLocalFile(name);
+            onPickFile: () => profileService.chooseLocalFile(this.getHostContext()),
+            onImportLocalFile: async (name: string, uri: string): Promise<boolean> => {
+              return await this.handleImportLocalFile(name, uri);
             },
             onCreateManual: (name: string, yamlText: string): boolean => {
               return this.handleCreateManual(name, yamlText);
@@ -1905,6 +2053,7 @@ struct Index {
               this.handleDeleteProfile(id);
             }
           })
+          .transition(this.tabTransitionEffect())
         } else if (this.activeTab === 'logs') {
           LogsView({
             isRunning: this.isRunning,
@@ -1918,8 +2067,13 @@ struct Index {
               this.logsPaused = !this.logsPaused;
               const next = this.prefs.clone();
               next.logsPaused = this.logsPaused;
+              const changedNotice = next.showTrafficInNotice !== this.prefs.showTrafficInNotice;
               this.prefs = next;
               storageService.savePreferences(next);
+              if (changedNotice && !next.showTrafficInNotice) { vpnBackgroundTask.clearNotifications(); }
+              if (changedNotice && next.showTrafficInNotice && this.isRunning) {
+                notificationService.ensurePermission(this.getHostContext());
+              }
             },
             onClearLogs: () => {
               this.logs = [];
@@ -1944,8 +2098,10 @@ struct Index {
               }
             }
           })
+          .transition(this.tabTransitionEffect())
         } else {
           SettingsView({
+            isBusy: this.isBusy,
             subPage: $settingsSubPage,
             isRunning: this.isRunning,
             coreVersion: this.coreVersion,
@@ -1961,8 +2117,13 @@ struct Index {
             palette: this.palette,
             strings: this.strings,
             onUpdatePrefs: (next: AppPreferences) => {
+              const changedNotice = next.showTrafficInNotice !== this.prefs.showTrafficInNotice;
               this.prefs = next;
               storageService.savePreferences(next);
+              if (changedNotice && !next.showTrafficInNotice) { vpnBackgroundTask.clearNotifications(); }
+              if (changedNotice && next.showTrafficInNotice && this.isRunning) {
+                notificationService.ensurePermission(this.getHostContext());
+              }
               this.syncTheme();
               this.syncLocale();
             },
@@ -1971,13 +2132,11 @@ struct Index {
               storageService.saveNetworkSettings(next);
             },
             onUpdateOverride: (next: OverrideSettings) => {
-              this.overrideSettings = next;
-              storageService.saveOverrideSettings(next);
+              this.saveOverride(next);
             },
             onResetOverride: () => {
               const reset = new OverrideSettings();
-              this.overrideSettings = reset;
-              storageService.saveOverrideSettings(reset);
+              this.saveOverride(reset);
             },
             onUpdateMeta: (next: MetaFeatureSettings) => {
               this.metaSettings = next;
@@ -2000,11 +2159,12 @@ struct Index {
               this.handleCheckUpdate(false);
             }
           })
+          .transition(this.tabTransitionEffect())
         }
       }
       .layoutWeight(1)
       .width('100%')
-      .alignItems(HorizontalAlign.Center)
+      .clip(true)
     }
     .layoutWeight(1)
     .height('100%')
@@ -2104,7 +2264,7 @@ struct Index {
       .constraintSize({ maxWidth: 400, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.isDark ? '#CE161E2B' : '#D4FFFFFF')
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -2266,15 +2426,63 @@ struct Index {
       .constraintSize({ maxWidth: 480, maxHeight: '88%' })
       .padding(this.isCompactHeight() ? 14 : 20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.isDark ? '#CE161E2B' : '#D4FFFFFF')
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
     .height('100%')
   }
 
+  @Builder
+  buildApplyProgress() {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor('#38233652')
+        .backdropBlur(this.palette.liquid ? 6 : 0).hitTestBehavior(HitTestMode.Block)
+      Row({ space: 16 }) {
+        LoadingProgress().width(32).height(32).color(this.palette.accent)
+        Column({ space: 5 }) {
+          Text(this.applyingTitle).fontSize(this.sz(16)).fontWeight(600).fontColor(this.palette.textPrimary)
+          Text(this.applyingTarget).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(this.sz(13)).fontColor(this.palette.textSecondary)
+          if (this.applyingSeconds >= 3) {
+            Text(this.resolvedLocale.startsWith('en') ? `Waiting for core · ${this.applyingSeconds}s` :
+              `等待内核确认 · ${this.applyingSeconds} 秒`)
+              .fontSize(this.sz(12)).fontColor(this.palette.textMuted)
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('84%').constraintSize({ maxWidth: 326 }).padding(21).borderRadius(22)
+      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#E81B283D' : '#E6FFFFFF') : this.palette.bgCard)
+      .border({ width: 1, color: this.palette.isDark ? '#50FFFFFF' : '#F0FFFFFF' })
+
+    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Block)
+  }
+
+  @Builder
+  buildGlassBackdrop() {
+    Stack() {
+      Column().width('100%').height('100%')
+        .linearGradient({ angle: 148, colors: this.palette.isDark ?
+          [['#101B32', 0], ['#101622', 0.53], ['#172339', 1]] :
+          [['#D3E6FA', 0], ['#F1F5FE', 0.54], ['#DEE9FF', 1]] })
+      Column().width('100%').height('100%')
+        .radialGradient({ center: ['14%', '23%'], radius: '59%', colors: this.palette.isDark ?
+          [['#80416EB1', 0], ['#00416EB1', 1]] : [['#AB87BDFF', 0], ['#0087BDFF', 1]] })
+      Column().width('100%').height('100%')
+        .radialGradient({ center: ['81%', '46%'], radius: '49%', colors: this.palette.isDark ?
+          [['#67412F91', 0], ['#00412F91', 1]] : [['#91BFACFA', 0], ['#00BFACFA', 1]] })
+      Column().width('100%').height('100%')
+        .radialGradient({ center: ['34%', '96%'], radius: '53%', colors: this.palette.isDark ?
+          [['#5236858F', 0], ['#0036858F', 1]] : [['#9384DFE0', 0], ['#0084DFE0', 1]] })
+    }.width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+  }
+
   build() {
     Stack() {
+      if (this.prefs.colorfulBackground) {
+        this.buildGlassBackdrop()
+      } else {
+        Column().width('100%').height('100%').backgroundColor(this.palette.bgPage)
+      }
       Column() {
         if (this.isWideScreen()) {
           Row() {
@@ -2294,7 +2502,6 @@ struct Index {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(this.palette.bgPage)
       .onAreaChange((_oldVal: Area, newVal: Area) => {
         const w = Number(newVal.width);
         const h = Number(newVal.height);
@@ -2312,6 +2519,9 @@ struct Index {
 
       if (this.updateModalInfo !== null) {
         this.buildUpdateModal()
+      }
+      if (this.applyingTitle.length > 0) {
+        this.buildApplyProgress()
       }
     }
     .width('100%')

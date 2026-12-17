@@ -16,6 +16,13 @@ import {
 const DOMAIN = 0x0000;
 const TAG = 'ClashApi';
 
+export interface SharedListener {
+  port: number;
+  mixed: boolean;
+  bind: string;
+  auth: boolean;
+}
+
 interface RawStatsResponse {
   running?: boolean;
   upNow?: number;
@@ -186,6 +193,8 @@ export class ClashApiService {
       }
       const options: http.HttpRequestOptions = {
         method: method,
+        usingCache: false,
+        usingProxy: false,
         connectTimeout: timeoutMs,
         readTimeout: timeoutMs,
         expectDataType: http.HttpDataType.STRING,
@@ -528,6 +537,28 @@ export class ClashApiService {
   async closeAllConnections(): Promise<boolean> {
     const res = await this.requestJson(http.RequestMethod.DELETE, '/connections', '', 2000);
     return res.ok;
+  }
+
+  // -1 means the controller is unavailable. Zero means no shared mixed listener.
+  async fetchSharedListener(): Promise<SharedListener> {
+    const info: SharedListener = { port: -1, mixed: false, bind: '', auth: false };
+    const res = await this.requestJson(http.RequestMethod.GET, '/configs', '', 1500);
+    if (!res.ok) { return info; }
+    try {
+      const cfg = JSON.parse(res.body) as Record<string, Object>;
+      const mixed = cfg['mixed-port'];
+      const bind = cfg['bind-address'];
+      info.bind = typeof bind === 'string' ? bind : '';
+      info.port = 0;
+      if (cfg['allow-lan'] !== true || info.bind.startsWith('127.') ||
+        info.bind === 'localhost' || info.bind === '::1') { return info; }
+      info.mixed = typeof mixed === 'number' && mixed > 0 && mixed <= 65535;
+      const port = info.mixed ? mixed : cfg['port'];
+      info.port = typeof port === 'number' && port > 0 && port <= 65535 ? port : 0;
+      const auth = cfg['authentication'];
+      info.auth = Array.isArray(auth) && auth.length > 0;
+    } catch (err) { info.port = -1; }
+    return info;
   }
 
   async fetchLocalProxyPort(): Promise<number> {

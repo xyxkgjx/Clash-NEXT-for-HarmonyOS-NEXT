@@ -1,3 +1,4 @@
+import { GlassSurface, GlassMenu, MenuAnchor } from './Glass';
 ﻿import {
   AppLocaleStrings,
   formatBytes,
@@ -23,6 +24,7 @@ interface NodeRowItem {
 
 @Component
 export struct ProxiesView {
+  @Consume sharedMenu: MenuAnchor;
   @Prop isRunning: boolean = false;
   @Prop mode: TunnelMode = 'rule';
   @Prop groups: ProxyGroup[] = [];
@@ -50,7 +52,6 @@ export struct ProxiesView {
 
   @State private subTab: 'nodes' | 'providers' = 'nodes';
   @State private searchQuery: string = '';
-  @State private showSortMenu: boolean = false;
   @State private contentWidthVp: number = 0;
   @State private contentHeightVp: number = 0;
   @State private pressedKey: string = '';
@@ -335,15 +336,15 @@ export struct ProxiesView {
           this.handleTouch(`sort_${m}`, ev);
         })
         .onClick(() => {
-          this.showSortMenu = false;
+          this.sharedMenu = new MenuAnchor();
           this.clearHover();
           this.onChangeSortMode(m as ProxySortMode);
         })
       }, (m: string) => m)
     }
-    .width(168)
-    .padding(6)
-    .backgroundColor(this.palette.bgCard)
+    .width('100%')
+    .padding(7)
+    .backgroundColor(Color.Transparent)
     .borderRadius(14)
   }
 
@@ -422,7 +423,8 @@ export struct ProxiesView {
           .height(36)
           .justifyContent(FlexAlign.Center)
           .borderRadius(10)
-          .backgroundColor(this.resolveBg('btn_sort', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed))
+          .attributeModifier(new GlassSurface(this.palette, 'button',
+            this.resolveBg('btn_sort', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
           .border({ width: 1, color: this.hoveredKey === 'btn_sort' ? this.palette.borderHover : this.palette.border })
           .hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean) => {
@@ -431,18 +433,9 @@ export struct ProxiesView {
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('btn_sort', ev);
           })
-          .onClick(() => {
-            this.showSortMenu = true;
-          })
-          .bindMenu(this.showSortMenu, this.buildSortMenu(), {
-            placement: Placement.BottomRight,
-            backgroundColor: this.palette.bgCard,
-            backgroundBlurStyle: BlurStyle.NONE,
-            borderRadius: 14,
-            onDisappear: () => {
-              this.showSortMenu = false;
-              this.clearHover();
-            }
+          .onClick((event: ClickEvent) => {
+            this.clearHover();
+            this.sharedMenu = new MenuAnchor('sort', event);
           })
 
           Button({ type: ButtonType.Normal }) {
@@ -636,9 +629,8 @@ export struct ProxiesView {
       }
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
       .borderRadius(10)
-      .backgroundColor(
-        this.resolveBg(`grp_test_${origIndex}`, this.palette.bgChipActive, this.palette.bgChipActiveHover, this.palette.bgPressed)
-      )
+      .attributeModifier(new GlassSurface(this.palette, 'button',
+        this.resolveBg(`grp_test_${origIndex}`, this.palette.bgChipActive, this.palette.bgChipActiveHover, this.palette.bgPressed)))
       .hoverEffect(HoverEffect.None)
       .onHover((isHover: boolean) => {
         this.handleHover(`grp_test_${origIndex}`, isHover);
@@ -652,8 +644,10 @@ export struct ProxiesView {
       })
     }
     .width('100%')
-    .padding({ top: 8, bottom: 8 })
-    .backgroundColor(this.palette.bgPage)
+    .padding({ top: 8, bottom: 8, left: 12, right: 10 })
+    .borderRadius(15)
+    .attributeModifier(new GlassSurface(this.palette, 'sticky', this.palette.bgFloating))
+    .margin({ bottom: 6 })
   }
 
   @Builder
@@ -1041,26 +1035,33 @@ export struct ProxiesView {
   }
 
   build() {
-    Column() {
-      this.buildTopHeader()
-      if (this.subTab === 'nodes') {
-        this.buildNodesContent()
-      } else {
-        this.buildProvidersContent()
+    Stack() {
+      Column() {
+        this.buildTopHeader()
+        if (this.subTab === 'nodes') {
+          this.buildNodesContent()
+        } else {
+          this.buildProvidersContent()
+        }
       }
-    }
-    .width('100%')
-    .height('100%')
-    .constraintSize({ maxWidth: 1080 })
-    .onAreaChange((_oldVal: Area, newVal: Area) => {
-      const w = Number(newVal.width);
-      const h = Number(newVal.height);
-      if (w > 0 && Math.abs(w - this.contentWidthVp) >= 4) {
-        this.contentWidthVp = w;
+      .width('100%')
+      .height('100%')
+      .constraintSize({ maxWidth: 1080 })
+      .onAreaChange((_oldVal: Area, newVal: Area) => {
+        const w = Number(newVal.width);
+        const h = Number(newVal.height);
+        if (w > 0 && Math.abs(w - this.contentWidthVp) >= 4) {
+          this.contentWidthVp = w;
+        }
+        if (h > 0 && Math.abs(h - this.contentHeightVp) >= 4) {
+          this.contentHeightVp = h;
+        }
+      })
+      if (this.sharedMenu.key === 'sort') {
+        GlassMenu({ palette: this.palette, menuWidth: 180 }) {
+          this.buildSortMenu()
+        }
       }
-      if (h > 0 && Math.abs(h - this.contentHeightVp) >= 4) {
-        this.contentHeightVp = h;
-      }
-    })
+    }.width('100%').height('100%')
   }
 }

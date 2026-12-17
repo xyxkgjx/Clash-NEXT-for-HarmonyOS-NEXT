@@ -10,6 +10,7 @@ import {
   DEFAULT_CONTROLLER_PORT,
   formatSpeed,
   NetworkSettings,
+  OverrideSettings,
   RuntimeVpnState
 } from '../model/Types';
 import { ensureGeoAssets, getClashHomeDir } from '../services/GeoAssetService';
@@ -79,6 +80,14 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
   private isTearingDown: boolean = false;
   private activeProfileName: string = '';
   private agentObj: WantAgent | null = null;
+  private session: number = 0;
+  private lastRequest: number = 0;
+  private maintenanceTimer: number = -1;
+  private networkTimer: number = -1;
+  private physicalId: number = 0;
+  private offline: boolean = false;
+  private validated: boolean | undefined = undefined;
+  private lastNetCheck: number = 0;
   private noticeTimer: number = -1;
   private noticeTickInFlight: boolean = false;
   private lastNoticeTitle: string = '';
@@ -115,6 +124,17 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     storageService.saveVpnState(state);
   }
 
+  private runtimeOverrides(): OverrideSettings {
+    const settings = storageService.loadOverrideSettings();
+    if (settings.allowLan === 'true') {
+      // Do not inherit a subscription's loopback or previous Wi-Fi address when sharing.
+      // The app's explicit advanced bind address and access controls still take precedence.
+      if (!settings.bindAddress.trim()) { settings.bindAddress = '*'; }
+      if (settings.mixedPort <= 0) { settings.mixedPort = 7890; }
+    }
+    return settings;
+  }
+
   private async startTunnelPipeline(): Promise<void> {
     storageService.init(this.context);
     await ensureGeoAssets(this.context);
@@ -128,7 +148,7 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     this.activeProfileName = activeProfile.name;
 
     const netCfg = storageService.loadNetworkSettings();
-    const overrideCfg = storageService.loadOverrideSettings();
+    const overrideCfg = this.runtimeOverrides();
     const metaCfg = storageService.loadMetaSettings();
     const prefs = storageService.loadPreferences();
 
@@ -142,8 +162,6 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'protectProcessNet skipped: %{public}s', JSON.stringify(err));
     }
-
-    this.registerNetworkObserver();
 
     let tunFd = -1;
     if (netCfg.routeSystemTraffic) {
@@ -196,12 +214,24 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       return;
     }
 
+    this.session = Date.now();
+    this.registerNetworkObserver();
+    this.scheduleNetworkRefresh();
+    this.maintenanceTimer = setInterval(() => {
+      if (this.isTearingDown) { return; }
+      if (Date.now() - this.lastNetCheck > 12000 && this.networkTimer < 0) {
+        this.scheduleNetworkRefresh();
+      }
+      try { this.applyPendingConfig(payload); } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'Failed to write reload response');
+      }
+    }, 500);
     const state: RuntimeVpnState = {
       running: true,
       controllerHost: '127.0.0.1',
       controllerPort: ctrlPort,
       secret: secret,
-      startedAt: Date.now(),
+      startedAt: this.session,
       activeProfileId: activeProfile.id,
       activeProfileName: activeProfile.name,
       mode: prefs.selectedMode,
@@ -211,6 +241,46 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     storageService.saveVpnState(state);
     await this.startNoticeLoop();
     hilog.info(DOMAIN, TAG, 'Clash NEXT VPN tunnel active on port %{public}d', ctrlPort);
+  }
+
+  private applyPendingConfig(payload: CoreStartPayload): void {
+    const request = storageService.readReload(false);
+    if (!request || request.session !== this.session || request.token === this.lastRequest) { return; }
+    this.lastRequest = request.token;
+    request.result = 'failed';
+    try {
+      const profiles = storageService.loadProfiles();
+      const selected = profiles.find((item) => item.id === request.profileId);
+      if (selected && Date.now() - request.token < 15000) {
+        payload.configPath = selected.filePath;
+        payload.overrideJson = JSON.stringify(this.runtimeOverrides());
+        payload.metaJson = JSON.stringify(storageService.loadMetaSettings());
+        payload.mode = storageService.loadPreferences().selectedMode;
+        const error = clashNative.reloadConfig(JSON.stringify(payload));
+        if (error.length === 0) {
+          this.activeProfileName = selected.name;
+          const state = storageService.loadVpnState();
+          state.activeProfileId = selected.id;
+          state.activeProfileName = selected.name;
+          storageService.saveVpnState(state);
+          request.result = 'ok';
+          hilog.info(DOMAIN, TAG, 'Live configuration applied');
+        }
+      }
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'Live configuration failed');
+    }
+    storageService.writeReload(request, true);
+  }
+
+  private recordTraffic(): void {
+    if (!this.session) { return; }
+    try {
+      const value = clashNative.queryTraffic();
+      storageService.addTraffic(storageService.traffic(), this.session, value.upTotal, value.downTotal, true);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'Unable to save traffic totals');
+    }
   }
 
   private async startNoticeLoop(): Promise<void> {
@@ -258,6 +328,13 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     this.noticeTickInFlight = true;
     try {
       const prefs = storageService.loadPreferences();
+      this.recordTraffic();
+      if (!prefs.showTrafficInNotice) {
+        if (force || this.lastNoticeTitle.length > 0) { await notificationService.cancelAll(); }
+        this.lastNoticeTitle = '';
+        this.lastNoticeText = '';
+        return;
+      }
       const title = prefs.noticeTitle.length > 0 ? prefs.noticeTitle : 'Clash NEXT 已连接';
       let text = this.activeProfileName.length > 0 ? this.activeProfileName : 'VPN';
       if (prefs.showTrafficInNotice) {
@@ -274,6 +351,10 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       const contentChanged = title !== this.lastNoticeTitle || text !== this.lastNoticeText;
       if (force || missingNotice || contentChanged) {
         const published = await notificationService.publishVpnNotice(title, text, this.agentObj ?? undefined);
+        if (this.isTearingDown || !storageService.loadPreferences().showTrafficInNotice) {
+          await notificationService.cancelAll();
+          return;
+        }
         if (published) {
           this.lastNoticeTitle = title;
           this.lastNoticeText = text;
@@ -417,28 +498,57 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     return cfg;
   }
 
+  private scheduleNetworkRefresh(): void {
+    if (this.isTearingDown) { return; }
+    clearTimeout(this.networkTimer);
+    this.networkTimer = setTimeout(() => {
+      if (this.isTearingDown) { return; }
+      this.networkTimer = -1;
+      this.lastNetCheck = Date.now();
+      const next = clashNative.refreshPhysicalNetwork();
+      if (next <= 0) {
+        this.offline = true;
+        this.networkTimer = setTimeout(() => this.scheduleNetworkRefresh(), 2400);
+        return;
+      }
+      let recovered = false;
+      try {
+        const handle = connection.getAllNetsSync().find((item: connection.NetHandle) => item.netId === next);
+        const caps = handle ? connection.getNetCapabilitiesSync(handle).networkCap : undefined;
+        if (caps) {
+          const valid = caps.indexOf(connection.NetCap.NET_CAPABILITY_VALIDATED) >= 0;
+          recovered = this.validated === false && valid;
+          this.validated = valid;
+        }
+      } catch (err) {
+        this.validated = undefined;
+      }
+      if (this.offline || recovered || this.physicalId !== next) {
+        this.physicalId = next;
+        this.offline = false;
+        clashNative.networkChanged();
+        hilog.info(DOMAIN, TAG, 'Physical network restored, connections reset');
+      }
+    }, 550);
+  }
+
   private registerNetworkObserver(): void {
+    this.physicalId = clashNative.refreshPhysicalNetwork();
+    this.offline = this.physicalId <= 0;
     try {
-      const nc = connection.createNetConnection();
-      nc.on('netAvailable', () => {
-        if (!this.isTearingDown) {
-          try {
-            clashNative.refreshPhysicalNetwork();
-          } catch (err) {
-            // ignore
-          }
-        }
+      const nc = connection.createNetConnection({
+        netCapabilities: { bearerTypes: [], networkCap: [connection.NetCap.NET_CAPABILITY_INTERNET, connection.NetCap.NET_CAPABILITY_NOT_VPN] }
       });
-      nc.on('netCapabilitiesChange', () => {
-        if (!this.isTearingDown) {
-          try {
-            clashNative.refreshPhysicalNetwork();
-          } catch (err) {
-            // ignore
-          }
-        }
+      nc.on('netAvailable', () => this.scheduleNetworkRefresh());
+      nc.on('netLost', (net: connection.NetHandle) => {
+        if (net.netId === this.physicalId) { this.offline = true; }
+        this.scheduleNetworkRefresh();
       });
-      nc.register(() => {});
+      nc.on('netCapabilitiesChange', () => this.scheduleNetworkRefresh());
+      nc.on('netConnectionPropertiesChange', () => this.scheduleNetworkRefresh());
+      nc.register((err) => {
+        if (err) { hilog.warn(DOMAIN, TAG, 'Physical network observer unavailable, using periodic checks'); }
+      });
       this.netConn = nc;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'registerNetworkObserver failed: %{public}s', JSON.stringify(err));
@@ -450,6 +560,9 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       return;
     }
     this.isTearingDown = true;
+    clearInterval(this.maintenanceTimer);
+    clearTimeout(this.networkTimer);
+    this.recordTraffic();
     this.stopNoticeLoop();
     notificationService.cancelAll().catch(() => {});
 

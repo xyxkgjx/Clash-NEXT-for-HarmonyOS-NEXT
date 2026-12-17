@@ -1,3 +1,4 @@
+import { GlassSurface, GlassMenu, MenuAnchor } from './Glass';
 ﻿import {
   AccessControlMode,
   APP_VERSION_NAME,
@@ -5,6 +6,7 @@
   AppPreferences,
   CLASH_WIKI_URL,
   CMFA_GITHUB_URL,
+  DEFAULT_TRANSPARENCY,
   FONT_SCALE_STEPS,
   formatBytes,
   GeoFileStatus,
@@ -21,13 +23,15 @@
   TunStackMode,
   ZH_STRINGS
 } from '../model/Types';
+import clashNative from 'libclash_napi.so';
+import { clashApiService } from '../services/ClashApiService';
 import { AppCatalogItem, AppCategory, detectInstalledApps, inferAppVisual } from '../model/AppCatalog';
 import {
   getBilingualLanguageLabel,
   getShortLanguageLabel,
   SUPPORTED_LANGUAGES
 } from '../services/LocaleService';
-import { openExternalUrl, showToast } from '../utils/FileHelper';
+import { copyToClipboard, openExternalUrl, showToast } from '../utils/FileHelper';
 
 const APP_CATEGORY_LIST: AppCategory[] = [
   'installed',
@@ -43,6 +47,7 @@ const APP_CATEGORY_LIST: AppCategory[] = [
 
 @Component
 struct SettingSwitchRow {
+  @Prop icon: Resource | null = null;
   @Prop title: string = '';
   @Prop desc: string = '';
   @Prop isOn: boolean = false;
@@ -55,6 +60,9 @@ struct SettingSwitchRow {
 
   build() {
     Row({ space: 12 }) {
+      if (this.icon !== null) {
+        Image(this.icon).width(28).height(28)
+      }
       Column({ space: 3 }) {
         Text(this.title)
           .fontSize(Math.round(15 * this.fontScale))
@@ -79,7 +87,7 @@ struct SettingSwitchRow {
     }
     .width('100%')
     .constraintSize({ minHeight: 56 })
-    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .padding({ left: this.icon !== null ? 14 : 16, right: 16, top: 10, bottom: 10 })
     .backgroundColor(this.isEnabled && this.isHovered ? this.palette.bgHover : Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
@@ -171,8 +179,10 @@ struct SettingValueRow {
 
 @Component
 export struct SettingsView {
+  @Consume sharedMenu: MenuAnchor;
   @Link subPage: string;
 
+  @Prop isBusy: boolean = false;
   @Prop isRunning: boolean = false;
   @Prop coreVersion: string = MIHOMO_CORE_VERSION;
   @Prop isCheckingUpdate: boolean = false;
@@ -196,9 +206,6 @@ export struct SettingsView {
   onImportGeoFile: (fileName: string) => void = () => {};
   onCheckUpdate: () => void = () => {};
 
-  @State private showThemeMenu: boolean = false;
-  @State private showStackMenu: boolean = false;
-  @State private showAccessModeMenu: boolean = false;
   @State private newBundleInput: string = '';
   @State private appCatalog: AppCatalogItem[] = [];
   @State private appSearchQuery: string = '';
@@ -279,8 +286,99 @@ export struct SettingsView {
     return normalBg;
   }
 
+  @State private localAddresses: string[] = [];
+  @State private sharedPort: number = -1;
+  @State private sharedMixed: boolean = false;
+  @State private sharedAuth: boolean = false;
+  private sharedCheckTimer: number = -1;
+  private checkingShare: boolean = false;
+
   aboutToAppear(): void {
     this.appCatalog = detectInstalledApps();
+  }
+
+  aboutToDisappear(): void {
+    this.stopSharingInfo();
+  }
+
+  private startSharingInfo(): void {
+    this.stopSharingInfo();
+    this.sharedPort = -1;
+    this.refreshSharingInfo();
+    this.sharedCheckTimer = setInterval(() => this.refreshSharingInfo(), 4000);
+  }
+
+  private stopSharingInfo(): void {
+    clearInterval(this.sharedCheckTimer);
+    this.sharedCheckTimer = -1;
+  }
+
+  private async refreshSharingInfo(): Promise<void> {
+    if (this.checkingShare || this.subPage !== '' || this.overrideSettings.allowLan !== 'true') { return; }
+    this.checkingShare = true;
+    try {
+      if (!this.isRunning || this.isBusy) {
+        this.sharedPort = -1;
+        return;
+      }
+      const info = await clashApiService.fetchSharedListener();
+      const addresses = clashNative.lanAddresses();
+      const list = addresses ? addresses.split(',') : [];
+      const bind = info.bind;
+      this.localAddresses = bind && bind !== '*' && bind !== '0.0.0.0' && bind !== '::' ?
+        list.filter((entry: string) => entry.split('|')[0] === bind) : list;
+      this.sharedMixed = info.mixed;
+      this.sharedAuth = info.auth;
+      this.sharedPort = info.port;
+    } catch (err) {
+      this.sharedPort = -1;
+    } finally { this.checkingShare = false; }
+  }
+
+  private sharingHint(): string {
+    const en = this.resolvedLocale.startsWith('en');
+    if (!this.isRunning) { return en ? 'Start the proxy to share this connection.' : '启动代理后即可共享。'; }
+    if (this.sharedPort === 0) {
+      return en ? 'No shared listener. Check the mixed port and bind address.' : '未监听共享端口，请检查混合端口和绑定地址。';
+    }
+    if (this.sharedPort < 0) { return en ? 'Checking the shared port…' : '正在确认共享端口…'; }
+    if (this.localAddresses.length === 0) {
+      return en ? 'No matching IPv4 address. Check the hotspot, network and bind address.' :
+        '未找到匹配的本机 IPv4，请检查热点、网络和绑定地址。';
+    }
+    return en ? `On the other device, select Manual Wi-Fi proxy. Match its IPv4 address to a row above and use that Hostname and port ${this.sharedPort}.` :
+      `在接入设备的 WLAN 设置中选择手动代理。按该设备的 IPv4 地址找到对应行，填写「主机名」，端口填 ${this.sharedPort}。连接本机热点时可核对热点网关。`;
+  }
+
+  private sharingRow(entry: string): string {
+    const parts = entry.split('|');
+    const en = this.resolvedLocale.startsWith('en');
+    const prefix = parts[1] ? (en ? 'Client ' : '接入设备 ') + parts[1] + '  →  ' : '';
+    return prefix + (en ? 'Hostname  ' : '主机名  ') + parts[0];
+  }
+
+  @Builder
+  buildSharingInfo() {
+    Column({ space: 6 }) {
+      if (this.isRunning && this.sharedPort > 0) {
+        Text((this.sharedMixed ? 'HTTP / SOCKS5' : 'HTTP') + `  ·  ${this.sharedPort}`)
+          .fontSize(this.sz(13)).fontWeight(600).fontColor(this.palette.accent)
+        ForEach(this.localAddresses, (entry: string) => {
+          Text(this.sharingRow(entry)).fontSize(this.sz(13)).fontColor(this.palette.textPrimary)
+        }, (entry: string) => entry + this.resolvedLocale)
+        if (this.sharedAuth) {
+          Text(this.resolvedLocale.startsWith('en') ? 'Authentication is configured. Some clients may require credentials.' :
+            '当前代理配置了身份验证，部分客户端还需提供用户名和密码。')
+            .fontSize(this.sz(12)).fontColor(this.palette.textSecondary)
+        }
+      }
+      Text(this.sharingHint()).fontSize(this.sz(12)).lineHeight(this.sz(18)).fontColor(this.palette.textSecondary)
+    }
+    .alignItems(HorizontalAlign.Start).width('93%').padding(12).borderRadius(12)
+    .backgroundColor(this.palette.isDark ? '#50112238' : '#62FFFFFF')
+    .margin({ bottom: 12 })
+    .onAppear(() => this.startSharingInfo())
+    .onDisAppear(() => this.stopSharingInfo())
   }
 
   private sz(base: number): number {
@@ -440,7 +538,7 @@ export struct SettingsView {
   }
 
   private getHeaderTitle(): string {
-    if (this.subPage === 'app') { return this.strings.settingsApp; }
+    if (this.subPage === 'app') { return (this.resolvedLocale.startsWith('zh') ? '应用外观' : this.strings.settingsApp); }
     if (this.subPage === 'language') { return this.strings.language; }
     if (this.subPage === 'network') { return this.strings.settingsNetwork; }
     if (this.subPage === 'access_control') { return this.strings.accessControlPackages; }
@@ -572,14 +670,13 @@ export struct SettingsView {
     this.selectDialogField = '';
 
     if (
-      f === 'ov_allowLan' || f === 'ov_ipv6' || f === 'ov_logLevel' ||
+      f === 'ov_ipv6' || f === 'ov_logLevel' ||
       f === 'ov_dnsEnable' || f === 'ov_dnsPreferH3' || f === 'ov_dnsIpv6' ||
       f === 'ov_dnsUseHosts' || f === 'ov_dnsEnhancedMode' || f === 'ov_fakeIpFilterMode' ||
       f === 'ov_dnsFallbackGeoip'
     ) {
       const next = this.overrideSettings.clone();
-      if (f === 'ov_allowLan') { next.allowLan = val; }
-      else if (f === 'ov_ipv6') { next.ipv6 = val; }
+      if (f === 'ov_ipv6') { next.ipv6 = val; }
       else if (f === 'ov_logLevel') { next.logLevel = val; }
       else if (f === 'ov_dnsEnable') { next.dnsEnable = val; }
       else if (f === 'ov_dnsPreferH3') { next.dnsPreferH3 = val; }
@@ -694,12 +791,13 @@ export struct SettingsView {
   }
 
   @Builder
-  buildNavRow(key: string, icon: string, title: string, summary: string, action: () => void, showDot: boolean = false) {
+  buildNavRow(key: string, icon: ResourceStr, title: string, summary: string, action: () => void, showDot: boolean = false) {
     Row({ space: 12 }) {
-      Text(icon)
-        .fontSize(this.sz(17))
-        .width(28)
-        .textAlign(TextAlign.Center)
+      if (typeof icon === 'string') {
+        Text(icon).fontSize(this.sz(17)).width(28).textAlign(TextAlign.Center)
+      } else {
+        Image(icon).width(28).height(28)
+      }
       Column({ space: 2 }) {
         Text(title)
           .fontSize(this.sz(15))
@@ -777,7 +875,7 @@ export struct SettingsView {
           this.handleTouch(`menu_theme_${m}`, ev);
         })
         .onClick(() => {
-          this.showThemeMenu = false;
+          this.sharedMenu = new MenuAnchor();
           this.clearHover();
           const next = this.prefs.clone();
           next.themeMode = m as ThemeMode;
@@ -785,9 +883,9 @@ export struct SettingsView {
         })
       }, (m: string) => m)
     }
-    .width(180)
-    .padding(6)
-    .backgroundColor(this.palette.bgCard)
+    .width('100%')
+    .padding(7)
+    .backgroundColor(Color.Transparent)
     .borderRadius(14)
   }
 
@@ -824,7 +922,7 @@ export struct SettingsView {
           this.handleTouch(`menu_stack_${s}`, ev);
         })
         .onClick(() => {
-          this.showStackMenu = false;
+          this.sharedMenu = new MenuAnchor();
           this.clearHover();
           const next = this.netSettings.clone();
           next.stackMode = s as TunStackMode;
@@ -832,9 +930,9 @@ export struct SettingsView {
         })
       }, (s: string) => s)
     }
-    .width(160)
-    .padding(6)
-    .backgroundColor(this.palette.bgCard)
+    .width('100%')
+    .padding(7)
+    .backgroundColor(Color.Transparent)
     .borderRadius(14)
   }
 
@@ -871,7 +969,7 @@ export struct SettingsView {
           this.handleTouch(`menu_access_${m}`, ev);
         })
         .onClick(() => {
-          this.showAccessModeMenu = false;
+          this.sharedMenu = new MenuAnchor();
           this.clearHover();
           const next = this.netSettings.clone();
           next.accessControlMode = m as AccessControlMode;
@@ -879,61 +977,139 @@ export struct SettingsView {
         })
       }, (m: string) => m)
     }
-    .width(210)
-    .padding(6)
-    .backgroundColor(this.palette.bgCard)
+    .width('100%')
+    .padding(7)
+    .backgroundColor(Color.Transparent)
     .borderRadius(14)
   }
 
   @Builder
   buildMainSettings() {
-    Column({ space: 14 }) {
-      Column() {
-        this.buildNavRow('nav_app', '🎨', this.strings.settingsApp, `${this.getThemeLabel()} · ${this.getLangLabel()}`, () => {
-          this.openSub('app');
-        })
-        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
-        this.buildNavRow('nav_network', '🛡', this.strings.settingsNetwork, `${this.getStackLabel()} · ${this.getAccessModeLabel()}`, () => {
-          this.openSub('network');
-        })
-        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
-        this.buildNavRow('nav_override', '⚙', this.strings.settingsOverride, `Mixed ${this.formatPortLabel(this.overrideSettings.mixedPort)}`, () => {
-          this.openSub('override');
-        })
-        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
-        this.buildNavRow('nav_meta', '⚡', this.strings.settingsMeta, 'Sniffer / TCP Concurrent / Unified Delay', () => {
-          this.openSub('meta');
-        })
-      }
-      .width('100%')
-      .backgroundColor(this.palette.bgCard)
-      .borderRadius(18)
-      .clip(true)
-      .border({ width: 1, color: this.palette.border })
-
-      Column() {
-        this.buildNavRow('nav_geo', '🗺', this.strings.settingsGeo, 'GeoIP / GeoSite / ASN', () => {
-          this.openSub('geo');
-        })
-        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
-        this.buildNavRow(
-          'nav_help',
-          'ℹ',
-          this.strings.settingsHelp,
-          this.latestVersionFound.length > 0
-            ? `${this.coreVersion} · v${APP_VERSION_NAME} (${this.strings.newVersionFoundLabel} v${this.latestVersionFound})`
-            : `${this.coreVersion} · v${APP_VERSION_NAME}`,
-          () => {
-            this.openSub('help');
-          },
-          this.latestVersionFound.length > 0
-        )
-      }
-      .width('100%')
-      .backgroundColor(this.palette.bgCard)
-      .borderRadius(18)
-      .clip(true)
-      .border({ width: 1, color: this.palette.border })
+    Column({ space: 18 }) {
+      Column({ space: 7 }) {
+        Text(this.resolvedLocale.startsWith('en') ? 'General' : '通用')
+          .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
+        Column() {
+          this.buildNavRow('nav_app', $r('app.media.ic_settings_app'), (this.resolvedLocale.startsWith('zh') ? '应用外观' : this.strings.settingsApp), `${this.getThemeLabel()} · ${this.getLangLabel()}`, () => {
+            this.openSub('app');
+          })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          SettingSwitchRow({
+            icon: $r('app.media.ic_settings_notice'),
+            title: this.strings.showTrafficNotice,
+            desc: this.resolvedLocale.startsWith('en') ? 'Turn off to hide the app notification' : '关闭后不显示应用的代理运行通知',
+            isOn: this.prefs.showTrafficInNotice,
+            isEnabled: true,
+            fontScale: this.fontScale,
+            palette: this.palette,
+            onToggle: (v: boolean) => {
+              const next = this.prefs.clone();
+              next.showTrafficInNotice = v;
+              this.onUpdatePrefs(next);
+            }
+          })
+        }
+        .width('100%')
+        .borderRadius(21)
+        .attributeModifier(new GlassSurface(this.palette))
+        .clip(true)
+      }.width('100%').alignItems(HorizontalAlign.Start)
+      Column({ space: 7 }) {
+        Text(this.resolvedLocale.startsWith('en') ? 'Connection and sharing' : '连接与共享')
+          .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
+        Column() {
+          this.buildNavRow('nav_network', $r('app.media.ic_settings_network'), this.strings.settingsNetwork, `${this.getStackLabel()} · ${this.getAccessModeLabel()}`, () => {
+            this.openSub('network');
+          })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          SettingSwitchRow({
+            icon: $r('app.media.ic_settings_recovery'),
+            title: this.strings.autoRestart,
+            desc: this.strings.autoRestartDesc,
+            isOn: this.prefs.autoRestart,
+            isEnabled: true,
+            fontScale: this.fontScale,
+            palette: this.palette,
+            onToggle: (v: boolean) => {
+              const next = this.prefs.clone();
+              next.autoRestart = v;
+              this.onUpdatePrefs(next);
+            }
+          })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          SettingSwitchRow({
+            icon: $r('app.media.ic_settings_share'),
+            title: this.resolvedLocale.startsWith('en') ? 'LAN sharing' : '局域网共享',
+            desc: this.resolvedLocale.startsWith('en') ? 'Wi-Fi and hotspot · Trusted networks only' : 'Wi-Fi 与个人热点 · 仅在可信网络开启',
+            isOn: this.overrideSettings.allowLan === 'true',
+            isEnabled: !this.isBusy,
+            fontScale: this.fontScale,
+            palette: this.palette,
+            onToggle: (on: boolean) => {
+              const next = this.overrideSettings.clone();
+              next.allowLan = on ? 'true' : 'false';
+              if (on && next.mixedPort <= 0) { next.mixedPort = 7890; }
+              this.onUpdateOverride(next);
+            }
+          })
+          if (this.overrideSettings.allowLan === 'true') {
+            this.buildSharingInfo()
+          }
+        }
+        .width('100%')
+        .borderRadius(21)
+        .attributeModifier(new GlassSurface(this.palette))
+        .clip(true)
+      }.width('100%').alignItems(HorizontalAlign.Start)
+      Column({ space: 7 }) {
+        Text(this.resolvedLocale.startsWith('en') ? 'Proxy and rules' : '代理与规则')
+          .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
+        Column() {
+          this.buildNavRow('nav_override', $r('app.media.ic_settings_override'), this.strings.settingsOverride, `Mixed ${this.formatPortLabel(this.overrideSettings.mixedPort)}`, () => {
+            this.openSub('override');
+          })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          this.buildNavRow('nav_meta', $r('app.media.ic_settings_meta'), this.strings.settingsMeta, 'Sniffer / TCP Concurrent / Unified Delay', () => {
+            this.openSub('meta');
+          })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          this.buildNavRow('nav_geo', $r('app.media.ic_settings_geo'), this.strings.settingsGeo, 'GeoIP / GeoSite / ASN', () => {
+            this.openSub('geo');
+          })
+        }
+        .width('100%')
+        .borderRadius(21)
+        .attributeModifier(new GlassSurface(this.palette))
+        .clip(true)
+      }.width('100%').alignItems(HorizontalAlign.Start)
+      Column({ space: 7 }) {
+        Text(this.resolvedLocale.startsWith('en') ? 'About' : '关于')
+          .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
+        Column() {
+          this.buildNavRow(
+            'nav_help',
+            $r('app.media.ic_settings_help'),
+            this.strings.settingsHelp,
+            this.latestVersionFound.length > 0
+              ? `${this.coreVersion} · v${APP_VERSION_NAME} (${this.strings.newVersionFoundLabel} v${this.latestVersionFound})`
+              : `${this.coreVersion} · v${APP_VERSION_NAME}`,
+            () => {
+              this.openSub('help');
+            },
+            this.latestVersionFound.length > 0
+          )
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          this.buildNavRow('feedback', $r('app.media.ic_settings_feedback'), this.resolvedLocale.startsWith('en') ? 'Feedback' : '意见反馈',
+            'xyxkgjx@foxmail.com', () => {
+              copyToClipboard('xyxkgjx@foxmail.com', this.getUIContext(),
+                this.resolvedLocale.startsWith('en') ? 'Feedback email copied' : '已复制反馈邮箱');
+            })
+        }
+        .width('100%')
+        .borderRadius(21)
+        .attributeModifier(new GlassSurface(this.palette))
+        .clip(true)
+      }.width('100%').alignItems(HorizontalAlign.Start)
     }
   }
 
@@ -955,16 +1131,9 @@ export struct SettingsView {
         .onTouch((ev: TouchEvent) => {
           this.handleTouch('row_theme', ev);
         })
-        .onClick(() => { this.showThemeMenu = true; })
-        .bindMenu(this.showThemeMenu, this.buildThemeMenu(), {
-          placement: Placement.BottomRight,
-          backgroundColor: this.palette.bgCard,
-          backgroundBlurStyle: BlurStyle.NONE,
-          borderRadius: 14,
-          onDisappear: () => {
-            this.showThemeMenu = false;
-            this.clearHover();
-          }
+        .onClick((event: ClickEvent) => {
+          this.clearHover();
+          this.sharedMenu = new MenuAnchor('theme', event);
         })
 
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -982,10 +1151,9 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Column({ space: 10 }) {
         Row() {
@@ -1017,43 +1185,71 @@ export struct SettingsView {
       }
       .width('100%')
       .padding(16)
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Column() {
         SettingSwitchRow({
-          title: this.strings.autoRestart,
-          desc: this.strings.autoRestartDesc,
-          isOn: this.prefs.autoRestart,
-          isEnabled: true,
+          title: this.resolvedLocale.startsWith('en') ? 'Color gradient' : '渐变背景',
+          desc: this.resolvedLocale.startsWith('en') ? 'Use soft colors behind the interface' : '开启彩色渐变，关闭后使用纯色背景',
+          isOn: this.prefs.colorfulBackground,
           fontScale: this.fontScale,
           palette: this.palette,
           onToggle: (v: boolean) => {
             const next = this.prefs.clone();
-            next.autoRestart = v;
+            next.colorfulBackground = v;
             this.onUpdatePrefs(next);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
         SettingSwitchRow({
-          title: this.strings.showTrafficNotice,
-          desc: this.strings.showTrafficNoticeDesc,
-          isOn: this.prefs.showTrafficInNotice,
-          isEnabled: true,
+          title: this.resolvedLocale.startsWith('en') ? 'Translucent style' : '通透质感',
+          desc: this.resolvedLocale.startsWith('en') ? 'Soft highlights and translucent surfaces' : '为卡片、按钮和菜单添加通透材质与高光',
+          isOn: this.prefs.liquidGlass,
           fontScale: this.fontScale,
           palette: this.palette,
           onToggle: (v: boolean) => {
             const next = this.prefs.clone();
-            next.showTrafficInNotice = v;
+            next.liquidGlass = v;
             this.onUpdatePrefs(next);
           }
         })
+        if (this.prefs.liquidGlass) {
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+          Column({ space: 8 }) {
+            Row() {
+              Text(this.resolvedLocale.startsWith('en') ? 'Background transparency' : '背景透明度')
+                .fontSize(this.sz(15)).fontColor(this.palette.textPrimary)
+              Blank()
+              Text(`${this.prefs.transparency}%`).fontSize(this.sz(14)).fontWeight(600).fontColor(this.palette.accent)
+              Button(this.resolvedLocale.startsWith('en') ? 'Reset' : '设为默认', { type: ButtonType.Capsule })
+                .fontSize(this.sz(12)).fontColor(this.palette.accent).fontWeight(500)
+                .height(32).padding({ left: 12, right: 12 }).margin({ left: 12 })
+                .backgroundColor(this.palette.bgChipActive)
+                .enabled(this.prefs.transparency !== DEFAULT_TRANSPARENCY)
+                .onClick(() => {
+                  const next = this.prefs.clone();
+                  next.transparency = DEFAULT_TRANSPARENCY;
+                  this.onUpdatePrefs(next);
+                })
+            }.width('100%')
+            Slider({ value: this.prefs.transparency, min: 0, max: 100, step: 5 })
+              .selectedColor(this.palette.accent).trackColor(this.palette.divider)
+              .onChange((value: number) => {
+                if (value === this.prefs.transparency) { return; }
+                const next = this.prefs.clone();
+                next.transparency = value;
+                this.onUpdatePrefs(next);
+              })
+            Text(this.resolvedLocale.startsWith('en') ? 'Menus and selections keep a stronger fill for contrast.' :
+              '数值越大越透明，菜单和选中项会保留更深的底色。')
+              .fontSize(this.sz(12)).fontColor(this.palette.textSecondary)
+          }.alignItems(HorizontalAlign.Start).width('100%').padding(16)
+        }
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
     }
   }
 
@@ -1265,9 +1461,8 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Column() {
         Row({ space: 12 }) {
@@ -1293,16 +1488,9 @@ export struct SettingsView {
             this.handleTouch('row_stack', ev);
           }
         })
-        .onClick(() => { this.showStackMenu = true; })
-        .bindMenu(this.showStackMenu, this.buildStackMenu(), {
-          placement: Placement.BottomRight,
-          backgroundColor: this.palette.bgCard,
-          backgroundBlurStyle: BlurStyle.NONE,
-          borderRadius: 14,
-          onDisappear: () => {
-            this.showStackMenu = false;
-            this.clearHover();
-          }
+        .onClick((event: ClickEvent) => {
+          this.clearHover();
+          this.sharedMenu = new MenuAnchor('stack', event);
         })
 
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -1330,16 +1518,9 @@ export struct SettingsView {
             this.handleTouch('row_access_mode', ev);
           }
         })
-        .onClick(() => { this.showAccessModeMenu = true; })
-        .bindMenu(this.showAccessModeMenu, this.buildAccessModeMenu(), {
-          placement: Placement.BottomRight,
-          backgroundColor: this.palette.bgCard,
-          backgroundBlurStyle: BlurStyle.NONE,
-          borderRadius: 14,
-          onDisappear: () => {
-            this.showAccessModeMenu = false;
-            this.clearHover();
-          }
+        .onClick((event: ClickEvent) => {
+          this.clearHover();
+          this.sharedMenu = new MenuAnchor('access', event);
         })
 
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -1356,10 +1537,9 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
     }
   }
 
@@ -1792,23 +1972,11 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Column() {
-        SettingValueRow({
-          title: this.strings.allowLan,
-          value: this.getTriStateLabel(this.overrideSettings.allowLan),
-          isEnabled: true,
-          fontScale: this.fontScale,
-          palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('ov_allowLan', this.strings.allowLan, this.overrideSettings.allowLan);
-          }
-        })
-        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
         SettingValueRow({
           title: this.strings.ipv6Label,
           value: this.getTriStateLabel(this.overrideSettings.ipv6),
@@ -1861,10 +2029,9 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Text(this.strings.dnsOverrideSection)
         .fontSize(this.sz(12.5))
@@ -2062,10 +2229,9 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Button(this.strings.resetOverride)
         .width('100%')
@@ -2155,10 +2321,9 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Text(this.strings.snifferSection)
         .fontSize(this.sz(12.5))
@@ -2322,10 +2487,9 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Text(this.strings.geoFilesTitle)
         .fontSize(this.sz(12.5))
@@ -2381,9 +2545,8 @@ export struct SettingsView {
         }, (st: GeoFileStatus) => `meta_${st.fileName}_${st.sizeBytes}`)
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Button(this.strings.resetMeta)
         .width('100%')
@@ -2469,9 +2632,8 @@ export struct SettingsView {
         }, (st: GeoFileStatus) => `${st.fileName}_${st.sizeBytes}`)
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
     }
   }
 
@@ -2559,10 +2721,9 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Column() {
         this.buildNavRow('link_wiki', '📖', 'Clash Meta Wiki', CLASH_WIKI_URL, () => {
@@ -2578,10 +2739,9 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
       .clip(true)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
 
       Column({ space: 8 }) {
         Text(this.strings.disclaimerTitle)
@@ -2596,9 +2756,8 @@ export struct SettingsView {
       .alignItems(HorizontalAlign.Start)
       .width('100%')
       .padding(16)
-      .backgroundColor(this.palette.bgCard)
       .borderRadius(18)
-      .border({ width: 1, color: this.palette.border })
+      .attributeModifier(new GlassSurface(this.palette))
     }
   }
 
@@ -2685,7 +2844,7 @@ export struct SettingsView {
       .constraintSize({ maxWidth: 380, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB17263A' : '#EAFFFFFF') : this.palette.bgCard)
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -2770,7 +2929,7 @@ export struct SettingsView {
       .constraintSize({ maxWidth: 360, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB17263A' : '#EAFFFFFF') : this.palette.bgCard)
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -2868,7 +3027,7 @@ export struct SettingsView {
       .constraintSize({ maxWidth: 380, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB17263A' : '#EAFFFFFF') : this.palette.bgCard)
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -2953,7 +3112,7 @@ export struct SettingsView {
       .constraintSize({ maxWidth: 360, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB17263A' : '#EAFFFFFF') : this.palette.bgCard)
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -3037,6 +3196,21 @@ export struct SettingsView {
       }
       if (this.showResetMetaModal) {
         this.buildResetMetaConfirmModal()
+      }
+      if (this.sharedMenu.key === 'theme') {
+        GlassMenu({ palette: this.palette, menuWidth: 188 }) {
+          this.buildThemeMenu()
+        }
+      }
+      if (this.sharedMenu.key === 'stack') {
+        GlassMenu({ palette: this.palette, menuWidth: 174 }) {
+          this.buildStackMenu()
+        }
+      }
+      if (this.sharedMenu.key === 'access') {
+        GlassMenu({ palette: this.palette, menuWidth: 222 }) {
+          this.buildAccessModeMenu()
+        }
       }
     }
     .width('100%')

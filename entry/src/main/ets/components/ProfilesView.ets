@@ -1,3 +1,4 @@
+import { GlassSurface, GlassMenu, MenuAnchor } from './Glass';
 ﻿import {
   AppLocaleStrings,
   formatBytes,
@@ -12,6 +13,7 @@ import { extractImportRequestFromText } from '../utils/DeepLinkHelper';
 
 @Component
 export struct ProfilesView {
+  @Consume sharedMenu: MenuAnchor;
   @Prop profiles: ProfileItem[] = [];
   @Prop updatingIds: string[] = [];
   @Prop isUpdatingAll: boolean = false;
@@ -24,7 +26,11 @@ export struct ProfilesView {
   onRefreshProfile: (id: string) => void = () => {};
   onRefreshAll: () => void = () => {};
   onImportUrl: (name: string, url: string, intervalMin: number) => Promise<boolean> = async () => false;
-  onImportLocalFile: (name: string) => Promise<boolean> = async () => false;
+  onPickFile: () => Promise<string> = async () => '';
+  @State private fileUri: string = '';
+  @State private fileName: string = '';
+  @State private picking: boolean = false;
+  onImportLocalFile: (name: string, uri: string) => Promise<boolean> = async () => false;
   onCreateManual: (name: string, yamlText: string) => boolean = () => false;
   onSaveProfileMeta: (id: string, name: string, url: string, intervalMin: number) => void = () => {};
   onLoadYaml: (id: string) => string = () => '';
@@ -52,7 +58,7 @@ export struct ProfilesView {
   @State private yamlCheckMsg: string = '';
   @State private yamlCheckOk: boolean = true;
 
-  @State private menuProfileId: string = '';
+  @State private menuTarget: ProfileItem | null = null;
   @State private deleteTargetId: string = '';
   @State private isClipboardImporting: boolean = false;
   @State private pressedKey: string = '';
@@ -153,6 +159,8 @@ export struct ProfilesView {
 
   private openCreateModal(): void {
     this.createMode = 'url';
+    this.fileUri = '';
+    this.fileName = '';
     this.inputName = '';
     this.inputUrl = '';
     this.inputInterval = '0';
@@ -178,15 +186,15 @@ export struct ProfilesView {
   buildProfileMenu(p: ProfileItem) {
     Column({ space: 2 }) {
       this.buildMenuItem('menu_edit', this.strings.editProfile, () => {
-        this.menuProfileId = '';
+        this.sharedMenu = new MenuAnchor();
         this.openEditMeta(p);
       }, false)
       this.buildMenuItem('menu_yaml', this.strings.editYaml, () => {
-        this.menuProfileId = '';
+        this.sharedMenu = new MenuAnchor();
         this.openYamlEditor(p);
       }, false)
       this.buildMenuItem('menu_val', this.strings.validateYaml, () => {
-        this.menuProfileId = '';
+        this.sharedMenu = new MenuAnchor();
         const text = this.onLoadYaml(p.id);
         const err = this.onValidateYamlText(text);
         if (err.length === 0) {
@@ -197,23 +205,23 @@ export struct ProfilesView {
       }, false)
       if (p.type === 'url' && p.url.length > 0) {
         this.buildMenuItem('menu_copy', this.strings.copyUrl, () => {
-          this.menuProfileId = '';
+          this.sharedMenu = new MenuAnchor();
           copyToClipboard(p.url, this.getUIContext(), this.strings.copiedToast);
         }, false)
       }
       this.buildMenuItem('menu_dup', this.strings.duplicate, () => {
-        this.menuProfileId = '';
+        this.sharedMenu = new MenuAnchor();
         this.onDuplicateProfile(p.id);
       }, false)
       Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 8, right: 8 })
       this.buildMenuItem('menu_del', this.strings.deleteText, () => {
-        this.menuProfileId = '';
+        this.sharedMenu = new MenuAnchor();
         this.deleteTargetId = p.id;
       }, true)
     }
-    .width(168)
-    .padding(6)
-    .backgroundColor(this.palette.bgCard)
+    .width('100%')
+    .padding(7)
+    .backgroundColor(Color.Transparent)
     .borderRadius(14)
   }
 
@@ -346,9 +354,8 @@ export struct ProfilesView {
         .height(34)
         .justifyContent(FlexAlign.Center)
         .borderRadius(10)
-        .backgroundColor(
-          this.resolveBg(`prof_menu_${p.id}`, this.palette.bgElevated, this.palette.bgHover, this.palette.bgPressed)
-        )
+        .attributeModifier(new GlassSurface(this.palette, 'button',
+          this.resolveBg(`prof_menu_${p.id}`, this.palette.bgElevated, this.palette.bgHover, this.palette.bgPressed)))
         .hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover(`prof_menu_${p.id}`, isHover);
@@ -357,20 +364,10 @@ export struct ProfilesView {
           ev.stopPropagation();
           this.handleTouch(`prof_menu_${p.id}`, ev);
         })
-        .onClick(() => {
-          this.menuProfileId = p.id;
-        })
-        .bindMenu(this.menuProfileId === p.id, this.buildProfileMenu(p), {
-          placement: Placement.BottomRight,
-          backgroundColor: this.palette.bgCard,
-          backgroundBlurStyle: BlurStyle.NONE,
-          borderRadius: 14,
-          onDisappear: () => {
-            if (this.menuProfileId === p.id) {
-              this.menuProfileId = '';
-            }
-            this.clearHover();
-          }
+        .onClick((event: ClickEvent) => {
+          this.clearHover();
+          this.menuTarget = p;
+          this.sharedMenu = new MenuAnchor('profile', event);
         })
       }
       .width('100%')
@@ -421,20 +418,9 @@ export struct ProfilesView {
     .justifyContent(FlexAlign.SpaceBetween)
     .padding(16)
     .borderRadius(18)
-    .backgroundColor(
-      this.resolveBg(
-        `prof_card_${p.id}`,
-        p.active ? this.palette.bgChipActive : this.palette.bgCard,
-        p.active ? this.palette.bgChipActiveHover : this.palette.bgHover,
-        this.palette.bgPressed
-      )
-    )
-    .border({
-      width: p.active ? 1.5 : 1,
-      color: p.active
-        ? this.palette.borderActive
-        : (this.hoveredKey === `prof_card_${p.id}` ? this.palette.borderHover : this.palette.border)
-    })
+    .attributeModifier(new GlassSurface(this.palette, 'button', this.resolveBg(
+      `prof_card_${p.id}`, p.active ? this.palette.bgChipActive : this.palette.bgCard,
+      p.active ? this.palette.bgChipActiveHover : this.palette.bgHover, this.palette.bgPressed)))
     .hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.handleHover(`prof_card_${p.id}`, isHover);
@@ -585,6 +571,17 @@ export struct ProfilesView {
                   .layoutWeight(1)
               }
               .width('100%')
+            } else if (this.createMode === 'file') {
+              Row({ space: 10 }) {
+                Text(this.fileName || (this.strings.cancel === 'Cancel' ? 'No file selected' : '未选择文件'))
+                  .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontSize(this.sz(13)).fontColor(this.palette.textSecondary)
+                Button(this.strings.cancel === 'Cancel' ? 'Choose file' : (this.fileUri ? '重新选择' : '选择文件'))
+                  .fontSize(this.sz(13)).fontColor(this.palette.accent).height(36)
+                  .backgroundColor(this.palette.bgChipActive).borderRadius(12)
+                  .enabled(!this.picking && !this.isImporting)
+                  .onClick(() => { this.chooseFile(); })
+              }.width('100%').padding({ left: 12 })
             } else if (this.createMode === 'manual') {
               TextArea({ text: this.inputYaml })
                 .height(170)
@@ -649,7 +646,8 @@ export struct ProfilesView {
               )
               .borderRadius(12)
               .stateEffect(false)
-              .enabled(!this.isImporting)
+              .enabled(!this.isImporting && (this.createMode !== 'file' || this.fileUri.length > 0))
+              .opacity(this.createMode === 'file' && !this.fileUri ? 0.42 : 1)
               .hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 if (!this.isImporting) {
@@ -677,11 +675,25 @@ export struct ProfilesView {
       .constraintSize({ maxWidth: 460, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB161E2B' : '#EAFFFFFF') : this.palette.bgCard)
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
     .height('100%')
+  }
+
+  private async chooseFile(): Promise<void> {
+    this.picking = true;
+    this.createError = '';
+    try {
+      const uri = await this.onPickFile();
+      if (!uri) { return; }
+      const parts = uri.split('/');
+      this.fileName = decodeURIComponent(parts[parts.length - 1]);
+      this.fileUri = uri;
+    } catch (err) {
+      this.createError = this.strings.cancel === 'Cancel' ? 'Could not select file' : '未能选择文件';
+    } finally { this.picking = false; }
   }
 
   private async handleCreateConfirm(): Promise<void> {
@@ -703,7 +715,7 @@ export struct ProfilesView {
       }
     } else if (this.createMode === 'file') {
       this.isImporting = true;
-      const ok = await this.onImportLocalFile(this.inputName);
+      const ok = await this.onImportLocalFile(this.inputName, this.fileUri);
       this.isImporting = false;
       if (ok) {
         this.showCreateModal = false;
@@ -846,7 +858,7 @@ export struct ProfilesView {
       .constraintSize({ maxWidth: 420, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB161E2B' : '#EAFFFFFF') : this.palette.bgCard)
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -952,7 +964,7 @@ export struct ProfilesView {
         .width('100%')
         .fontSize(this.sz(13))
         .fontColor(this.palette.textPrimary)
-        .backgroundColor(this.palette.bgCard)
+        .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB161E2B' : '#EAFFFFFF') : this.palette.bgCard)
         .borderRadius(14)
         .border({ width: 1, color: this.palette.border })
         .padding(14)
@@ -1040,7 +1052,7 @@ export struct ProfilesView {
       .constraintSize({ maxWidth: 340, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.bgCard)
+      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB161E2B' : '#EAFFFFFF') : this.palette.bgCard)
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -1243,6 +1255,11 @@ export struct ProfilesView {
       }
       if (this.deleteTargetId.length > 0) {
         this.buildDeleteConfirmModal()
+      }
+      if (this.sharedMenu.key === 'profile' && this.menuTarget !== null) {
+        GlassMenu({ palette: this.palette, menuWidth: 196 }) {
+          this.buildProfileMenu(this.menuTarget as ProfileItem)
+        }
       }
     }
     .width('100%')

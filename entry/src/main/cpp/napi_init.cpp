@@ -1,4 +1,8 @@
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <cstring>
+#include <set>
 #include <string>
 #include <hilog/log.h>
 #include <napi/native_api.h>
@@ -343,6 +347,68 @@ napi_value NapiGetCoreVersion(napi_env env, napi_callback_info info) {
     return MakeString(env, verStr.c_str());
 }
 
+// A tethering interface may be absent from the system list of upstream networks.
+// Report only private IPv4 addresses, never the VPN gateway or cellular uplink.
+napi_value NapiLanAddresses(napi_env env, napi_callback_info) {
+    std::set<std::string> addresses;
+    ifaddrs *interfaces = nullptr;
+    if (getifaddrs(&interfaces) != 0) {
+        return MakeString(env, "");
+    }
+    for (auto *it = interfaces; it != nullptr; it = it->ifa_next) {
+        if (!it->ifa_addr || !it->ifa_name || it->ifa_addr->sa_family != AF_INET ||
+            !(it->ifa_flags & IFF_UP) || (it->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) {
+            continue;
+        }
+        const std::string name(it->ifa_name);
+        if (name.find("tun") != std::string::npos || name.find("vpn") != std::string::npos ||
+            name.find("rmnet") != std::string::npos || name.find("ccmni") != std::string::npos) {
+            continue;
+        }
+        const auto &addr = reinterpret_cast<const sockaddr_in *>(it->ifa_addr)->sin_addr;
+        const auto ip = ntohl(addr.s_addr);
+        if ((ip >> 24) != 10 && (ip >> 20) != 0xac1 && (ip >> 16) != 0xc0a8) {
+            continue;
+        }
+        char text[INET_ADDRSTRLEN] = {};
+        if (inet_ntop(AF_INET, &addr, text, sizeof(text)) && std::strcmp(text, "172.19.0.1") != 0) {
+            // Send host and matching peer subnet together. Do not infer the
+            // hotspot from the first interface or assume a .1 gateway.
+            std::string host(text);
+            std::string peers;
+            if (it->ifa_netmask && it->ifa_netmask->sa_family == AF_INET) {
+                const auto mask = ntohl(reinterpret_cast<const sockaddr_in *>(it->ifa_netmask)->sin_addr.s_addr);
+                if (mask == 0xffffff00u) {
+                    peers = host.substr(0, host.rfind('.') + 1) + "*";
+                } else if (mask && mask != 0xffffffffu) {
+                    in_addr first{}, last{};
+                    first.s_addr = htonl(ip & mask);
+                    last.s_addr = htonl(ip | ~mask);
+                    char lo[INET_ADDRSTRLEN] = {}, hi[INET_ADDRSTRLEN] = {};
+                    if (inet_ntop(AF_INET, &first, lo, sizeof(lo)) && inet_ntop(AF_INET, &last, hi, sizeof(hi))) {
+                        peers = std::string(lo) + "–" + hi;
+                    }
+                }
+            }
+            addresses.insert(host + "|" + peers);
+        }
+    }
+    freeifaddrs(interfaces);
+    std::string result;
+    for (const auto &address : addresses) {
+        if (!result.empty()) {
+            result += ",";
+        }
+        result += address;
+    }
+    return MakeString(env, result.c_str());
+}
+
+napi_value NapiNetworkChanged(napi_env env, napi_callback_info) {
+    ClashNetworkChanged();
+    return MakeInt32(env, 0);
+}
+
 napi_value NapiRefreshPhysicalNetwork(napi_env env, napi_callback_info info) {
     (void)info;
     return MakeInt32(env, RefreshPhysicalNetwork());
@@ -363,6 +429,8 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"queryLogs", nullptr, NapiQueryLogs, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setMode", nullptr, NapiSetMode, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getCoreVersion", nullptr, NapiGetCoreVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"lanAddresses", nullptr, NapiLanAddresses, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"networkChanged", nullptr, NapiNetworkChanged, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"refreshPhysicalNetwork", nullptr, NapiRefreshPhysicalNetwork, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

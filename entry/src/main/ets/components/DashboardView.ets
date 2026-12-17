@@ -1,3 +1,5 @@
+import { SlidingSelection } from './SlidingSelection';
+import { GlassSurface } from './Glass';
 ﻿import {
   AppLocaleStrings,
   formatBytes,
@@ -12,8 +14,11 @@
   ZH_STRINGS
 } from '../model/Types';
 
+import { TrafficLedger } from '../services/StorageService';
+
 @Component
 export struct DashboardView {
+  @Prop ledger: TrafficLedger;
   @Prop isRunning: boolean = false;
   @Prop isBusy: boolean = false;
   @Prop currentMode: TunnelMode = 'rule';
@@ -38,6 +43,9 @@ export struct DashboardView {
   onJumpNetworkSettings: () => void = () => {};
   onTestAllLatency: () => void = () => {};
   onRefreshActiveProfile: () => void = () => {};
+
+  @State private modePreview: string = '';
+  private readonly modes: TunnelMode[] = ['rule', 'global', 'direct'];
 
   @State private pressedKey: string = '';
   @State private hoveredKey: string = '';
@@ -325,7 +333,8 @@ export struct DashboardView {
           }
           .padding({ left: 20, right: 20, top: 11, bottom: 11 })
         }
-        .backgroundColor(this.resolveBg('hero_vpn', '#FFFFFF', '#F1F5F9', '#E2E8F0'))
+        .attributeModifier(new GlassSurface(this.palette, 'button',
+          this.resolveBg('hero_vpn', this.palette.liquid ? '#E5FFFFFF' : '#FFFFFF', '#F1F5F9', '#E2E8F0')))
         .stateEffect(false)
         .enabled(!this.isBusy)
         .hoverEffect(HoverEffect.None)
@@ -346,93 +355,37 @@ export struct DashboardView {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Row({ space: 6 }) {
-        Row() {
-          Text(this.strings.modeRule)
-            .fontSize(this.sz(13))
-            .fontWeight(this.currentMode === 'rule' ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.currentMode === 'rule' ? '#0F172A' : 'rgba(255, 255, 255, 0.85)')
+      Column() {
+        SlidingSelection({
+          selected: this.modes.indexOf(this.currentMode), count: this.modes.length,
+          gap: 6, itemHeight: 34, radius: 10, fill: this.palette.liquid ? '#E6FFFFFF' : '#FFFFFF',
+          indicatorStroke: '#ACFFFFFF',
+          onPreview: (index: number) => { this.modePreview = index < 0 ? '' : this.modes[index]; },
+          onSelect: (index: number) => this.onSwitchMode(this.modes[index])
+        }) {
+          Row({ space: 6 }) {
+            ForEach(this.modes, (mode: TunnelMode) => {
+              Row() {
+                Text(mode === 'rule' ? this.strings.modeRule :
+                  (mode === 'global' ? this.strings.modeGlobal : this.strings.modeDirect))
+                  .fontSize(this.sz(13))
+                  .fontWeight((this.modePreview || this.currentMode) === mode ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor((this.modePreview || this.currentMode) === mode ? '#0F172A' : '#E6FFFFFF')
+              }
+              .layoutWeight(1)
+              .height(34)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(10)
+              .backgroundColor(this.modePreview.length > 0 || this.currentMode === mode ? Color.Transparent :
+                this.resolveBg('mode_' + mode, Color.Transparent, '#24FFFFFF', '#38FFFFFF'))
+              .hoverEffect(HoverEffect.None)
+              .onHover((hover: boolean) => this.handleHover('mode_' + mode, hover))
+              .onTouch((event: TouchEvent) => this.handleTouch('mode_' + mode, event))
+              .onClick(() => this.onSwitchMode(mode))
+            }, (mode: TunnelMode) => mode)
+          }
+          .width('100%')
         }
-        .layoutWeight(1)
-        .height(34)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(10)
-        .backgroundColor(
-          this.resolveBg(
-            'mode_rule',
-            this.currentMode === 'rule' ? '#FFFFFF' : 'transparent',
-            this.currentMode === 'rule' ? '#F1F5F9' : 'rgba(255, 255, 255, 0.14)',
-            this.currentMode === 'rule' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)'
-          )
-        )
-        .hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          this.handleHover('mode_rule', isHover);
-        })
-        .onTouch((ev: TouchEvent) => {
-          this.handleTouch('mode_rule', ev);
-        })
-        .onClick(() => {
-          this.onSwitchMode('rule');
-        })
-
-        Row() {
-          Text(this.strings.modeGlobal)
-            .fontSize(this.sz(13))
-            .fontWeight(this.currentMode === 'global' ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.currentMode === 'global' ? '#0F172A' : 'rgba(255, 255, 255, 0.85)')
-        }
-        .layoutWeight(1)
-        .height(34)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(10)
-        .backgroundColor(
-          this.resolveBg(
-            'mode_global',
-            this.currentMode === 'global' ? '#FFFFFF' : 'transparent',
-            this.currentMode === 'global' ? '#F1F5F9' : 'rgba(255, 255, 255, 0.14)',
-            this.currentMode === 'global' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)'
-          )
-        )
-        .hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          this.handleHover('mode_global', isHover);
-        })
-        .onTouch((ev: TouchEvent) => {
-          this.handleTouch('mode_global', ev);
-        })
-        .onClick(() => {
-          this.onSwitchMode('global');
-        })
-
-        Row() {
-          Text(this.strings.modeDirect)
-            .fontSize(this.sz(13))
-            .fontWeight(this.currentMode === 'direct' ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.currentMode === 'direct' ? '#0F172A' : 'rgba(255, 255, 255, 0.85)')
-        }
-        .layoutWeight(1)
-        .height(34)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(10)
-        .backgroundColor(
-          this.resolveBg(
-            'mode_direct',
-            this.currentMode === 'direct' ? '#FFFFFF' : 'transparent',
-            this.currentMode === 'direct' ? '#F1F5F9' : 'rgba(255, 255, 255, 0.14)',
-            this.currentMode === 'direct' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.22)'
-          )
-        )
-        .hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          this.handleHover('mode_direct', isHover);
-        })
-        .onTouch((ev: TouchEvent) => {
-          this.handleTouch('mode_direct', ev);
-        })
-        .onClick(() => {
-          this.onSwitchMode('direct');
-        })
       }
       .width('100%')
       .padding(4)
@@ -448,6 +401,19 @@ export struct DashboardView {
         ? [[this.palette.heroStart, 0.0], [this.palette.heroEnd, 1.0]]
         : [[this.palette.heroIdleStart, 0.0], [this.palette.heroIdleEnd, 1.0]]
     })
+  }
+
+  @Builder
+  trafficTile(title: string, today: boolean) {
+    Column({ space: 4 }) {
+      Text(title).fontSize(this.sz(12)).fontColor(this.palette.textSecondary)
+      Text(formatBytes(today ? this.ledger.todayUp + this.ledger.todayDown : this.ledger.up + this.ledger.down)).fontSize(this.sz(19)).fontWeight(600).fontColor(this.palette.textPrimary)
+      Flex({ wrap: FlexWrap.Wrap }) {
+        Text(`↓ ${formatBytes(today ? this.ledger.todayDown : this.ledger.down)}   `).fontSize(this.sz(12)).fontColor(this.palette.accent)
+        Text(`↑ ${formatBytes(today ? this.ledger.todayUp : this.ledger.up)}`).fontSize(this.sz(12)).fontColor(this.palette.isDark ? '#55D8BA' : '#087C69')
+      }
+    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding(12).borderRadius(14)
+    .backgroundColor(this.palette.isDark ? '#402D4662' : '#167DAFFF')
   }
 
   @Builder
@@ -493,8 +459,13 @@ export struct DashboardView {
         })
 
       Row({ space: 10 }) {
+        this.trafficTile(this.strings.cancel === 'Cancel' ? 'Today' : '今日流量', true)
+        this.trafficTile(this.strings.cancel === 'Cancel' ? 'All time' : '累计流量', false)
+      }.width('100%')
+
+      Row({ space: 10 }) {
         Column({ space: 3 }) {
-          Text(this.strings.totalTraffic)
+          Text(this.strings.cancel === 'Cancel' ? 'Session' : '本次流量')
             .fontSize(this.sz(11.5))
             .fontColor(this.palette.textMuted)
           Text(`↓ ${formatBytes(this.snapshot.downTotal)} · ↑ ${formatBytes(this.snapshot.upTotal)}`)
@@ -548,8 +519,7 @@ export struct DashboardView {
     .width('100%')
     .padding(16)
     .borderRadius(18)
-    .backgroundColor(this.palette.bgCard)
-    .border({ width: 1, color: this.palette.border })
+    .attributeModifier(new GlassSurface(this.palette))
   }
 
   @Builder
@@ -656,8 +626,7 @@ export struct DashboardView {
     .justifyContent(FlexAlign.SpaceBetween)
     .padding(16)
     .borderRadius(18)
-    .backgroundColor(this.resolveBg('dash_current_node', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed))
-    .border({ width: 1, color: this.hoveredKey === 'dash_current_node' ? this.palette.borderHover : this.palette.border })
+    .attributeModifier(new GlassSurface(this.palette, 'button', this.resolveBg('dash_current_node', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
     .hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.handleHover('dash_current_node', isHover);
@@ -775,8 +744,7 @@ export struct DashboardView {
     .justifyContent(FlexAlign.SpaceBetween)
     .padding(16)
     .borderRadius(18)
-    .backgroundColor(this.palette.bgCard)
-    .border({ width: 1, color: this.palette.border })
+    .attributeModifier(new GlassSurface(this.palette))
   }
 
   @Builder
@@ -796,11 +764,13 @@ export struct DashboardView {
     }
     .layoutWeight(1)
     .height(this.getQuickActionHeight())
+    .scale({ x: this.palette.liquid && this.pressedKey === key ? 0.96 : 1,
+      y: this.palette.liquid && this.pressedKey === key ? 0.94 : 1 })
+    .animation({ duration: 180, curve: Curve.EaseOut })
     .justifyContent(FlexAlign.Center)
     .padding({ left: 6, right: 6 })
     .borderRadius(16)
-    .backgroundColor(this.resolveBg(key, this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed))
-    .border({ width: 1, color: this.hoveredKey === key ? this.palette.borderHover : this.palette.border })
+    .attributeModifier(new GlassSurface(this.palette, 'button', this.resolveBg(key, this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
     .hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.handleHover(key, isHover);

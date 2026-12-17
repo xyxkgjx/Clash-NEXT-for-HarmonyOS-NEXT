@@ -235,21 +235,21 @@ export class ProfileService {
     return { ok: true, error: '', profile: updated };
   }
 
+  async chooseLocalFile(context: common.UIAbilityContext): Promise<string> {
+    const docPicker = new picker.DocumentViewPicker(context);
+    const options = new picker.DocumentSelectOptions();
+    options.maxSelectNumber = 1;
+    const files = await docPicker.select(options);
+    return files && files.length > 0 ? files[0] : '';
+  }
+
   async importFromLocalFile(
-    context: common.UIAbilityContext,
+    uri: string,
     customName: string,
     existingProfiles: ProfileItem[]
   ): Promise<ProfileUpdateResult> {
     try {
-      const docPicker = new picker.DocumentViewPicker(context);
-      const selectOpts = new picker.DocumentSelectOptions();
-      selectOpts.maxSelectNumber = 1;
-      const uris = await docPicker.select(selectOpts);
-      if (!uris || uris.length === 0) {
-        return { ok: false, error: 'CANCELLED', profile: null };
-      }
-
-      const srcFile = fs.openSync(uris[0], fs.OpenMode.READ_ONLY);
+      const srcFile = fs.openSync(uri, fs.OpenMode.READ_ONLY);
       let content = '';
       try {
         const chunks: Uint8Array[] = [];
@@ -290,7 +290,7 @@ export class ProfileService {
 
       let derivedName = customName.trim();
       if (derivedName.length === 0) {
-        const uriParts = uris[0].split('/');
+        const uriParts = uri.split('/');
         const last = uriParts[uriParts.length - 1];
         derivedName = decodeURIComponent(last).replace(/\.(yaml|yml)$/i, '');
         if (derivedName.length === 0) {

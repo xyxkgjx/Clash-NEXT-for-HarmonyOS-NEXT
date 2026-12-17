@@ -1,3 +1,4 @@
+import { GlassSurface } from './Glass';
 ﻿import {
   AppLocaleStrings,
   ConnectionItem,
@@ -260,7 +261,8 @@ export struct LogsView {
             .height(34)
             .fontSize(this.sz(12.5))
             .fontColor(this.palette.textPrimary)
-            .backgroundColor(this.resolveBg('btn_copy', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed))
+             .attributeModifier(new GlassSurface(this.palette, 'button',
+              this.resolveBg('btn_copy', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
             .border({ width: 1, color: this.hoveredKey === 'btn_copy' ? this.palette.borderHover : this.palette.border })
             .borderRadius(10)
             .stateEffect(false)
