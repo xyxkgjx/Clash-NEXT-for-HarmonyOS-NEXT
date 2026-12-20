@@ -80,6 +80,10 @@ struct SettingSwitchRow {
 
       Toggle({ type: ToggleType.Switch, isOn: this.isOn })
         .selectedColor(this.palette.accent)
+        .switchStyle({
+          unselectedColor: this.palette.isDark ? '#596A80' : '#95A4B8',
+          pointColor: '#FFFFFF'
+        })
         .enabled(this.isEnabled)
         .opacity(this.isEnabled ? 1.0 : 0.45)
         .onChange((val: boolean) => {
@@ -2779,7 +2783,7 @@ export struct SettingsView {
       .attributeModifier(new GlassSurface(this.palette))
 
       Column() {
-        this.buildNavRow('link_wiki', '📖', 'Clash Meta · ' + this.strings.extra['wikiLink'], CLASH_WIKI_URL, () => {
+        this.buildNavRow('link_wiki', '📖', 'Mihomo · ' + this.strings.extra['wikiLink'], CLASH_WIKI_URL, () => {
           openExternalUrl(CLASH_WIKI_URL, this.getUIContext());
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })

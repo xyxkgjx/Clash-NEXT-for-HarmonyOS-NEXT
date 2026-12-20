@@ -8,7 +8,7 @@ struct PanelCard {
 
   build() {
     Column({ space: 5 }) {
-      Text('Clash NEXT').fontWeight(700).fontSize(15).fontColor($r('app.color.widget_text'))
+      Text('Clash Via').fontWeight(700).fontSize(15).fontColor($r('app.color.widget_text'))
       Text(this.online ? '■' : '▶')
         .fontSize(20).fontColor('#FFFFFF').textAlign(TextAlign.Center)
         .width(46).height(46).borderRadius(36)

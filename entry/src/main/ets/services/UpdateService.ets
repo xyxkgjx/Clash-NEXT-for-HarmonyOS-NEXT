@@ -318,7 +318,7 @@ export class UpdateService {
         usingProxy: usingProxy,
         header: {
           'Accept': 'application/vnd.github+json',
-          'User-Agent': `ClashNEXT/${current}`
+          'User-Agent': `ClashVia/${current}`
         }
       });
 
@@ -385,7 +385,7 @@ export class UpdateService {
         usingProxy: usingProxy,
         header: {
           'Accept': 'application/atom+xml, application/xml, text/xml',
-          'User-Agent': `ClashNEXT/${current}`
+          'User-Agent': `ClashVia/${current}`
         }
       });
 
@@ -476,7 +476,7 @@ export class UpdateService {
         usingProxy: usingProxy,
         header: {
           'Accept': 'application/json',
-          'User-Agent': `ClashNEXT/${current}`
+          'User-Agent': `ClashVia/${current}`
         }
       });
 

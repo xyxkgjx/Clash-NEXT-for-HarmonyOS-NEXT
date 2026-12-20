@@ -323,6 +323,9 @@ struct Index {
     }
     const palette = JSON.parse(JSON.stringify(dark ? DARK_PALETTE : LIGHT_PALETTE)) as ThemePalette;
     palette.liquid = this.prefs.liquidGlass;
+    if (!this.prefs.colorfulBackground) {
+      palette.bgPage = dark ? '#080C13' : '#E7EBF2';
+    }
     if (palette.liquid) {
       const amount = this.prefs.transparency;
       palette.bgCard = surfaceTint(dark ? '192A41' : 'FFFFFF', amount);
@@ -333,7 +336,6 @@ struct Index {
       palette.border = dark ? '#38C7DDF9' : '#BAFFFFFF';
     } else {
       if (!this.prefs.colorfulBackground) {
-        palette.bgPage = dark ? '#080C13' : '#E7EBF2';
         palette.border = dark ? '#364358' : '#CED6E3';
       }
       palette.bgCard = dark ? '#1B2536' : '#FFFFFF';
@@ -759,7 +761,7 @@ struct Index {
         this.consecutiveStatsFails = 0;
         this.isRunning = false;
         if (this.prefs.showTrafficInNotice) {
-          await notificationService.publishVpnNotice('Clash NEXT', this.strings.statusStopped, undefined, false,
+          await notificationService.publishVpnNotice('Clash Via', this.strings.statusStopped, undefined, false,
             this.strings.extra['connect']);
         }
         this.groups = [];

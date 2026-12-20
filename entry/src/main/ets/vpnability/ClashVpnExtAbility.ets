@@ -243,7 +243,7 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     };
     storageService.saveVpnState(state);
     await this.startNoticeLoop();
-    hilog.info(DOMAIN, TAG, 'Clash NEXT VPN tunnel active on port %{public}d', ctrlPort);
+    hilog.info(DOMAIN, TAG, 'Clash Via VPN tunnel active on port %{public}d', ctrlPort);
   }
 
   private applyPendingConfig(payload: CoreStartPayload): void {
@@ -345,7 +345,7 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
         this.noticeLocale = lang;
         force = true;
       }
-      const title = prefs.noticeTitle || 'Clash NEXT';
+      const title = prefs.noticeTitle || 'Clash Via';
       let text = this.activeProfileName.length > 0 ? this.activeProfileName : 'VPN';
       if (prefs.showTrafficInNotice) {
         try {

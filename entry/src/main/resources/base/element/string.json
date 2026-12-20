@@ -2,23 +2,23 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "Clash NEXT HarmonyOS NEXT Native Client"
+      "value": "Clash Via HarmonyOS NEXT Native Client"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "Clash NEXT Network Proxy"
+      "value": "Clash Via Network Proxy"
     },
     {
       "name": "EntryAbility_label",
-      "value": "Clash NEXT"
+      "value": "Clash Via"
     },
     {
       "name": "VpnExtAbility_desc",
-      "value": "Clash NEXT VPN Tunnel Service"
+      "value": "Clash Via VPN Tunnel Service"
     },
     {
       "name": "VpnExtAbility_label",
-      "value": "Clash NEXT VPN"
+      "value": "Clash Via VPN"
     },
     {
       "name": "connect",

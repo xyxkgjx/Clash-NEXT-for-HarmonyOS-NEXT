@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="entry/src/main/resources/base/media/launch_rounded.png" alt="Clash NEXT Icon" width="108" height="108" />
+<img src="entry/src/main/resources/base/media/startIcon.png" alt="Clash Via Icon" width="108" height="108" />
 
-# Clash NEXT for HarmonyOS NEXT
+# Clash Via for HarmonyOS NEXT
 
-**HarmonyOS NEXT 原生代理客户端**
+**面向纯血鸿蒙（HarmonyOS NEXT）的原生代理客户端**
 
 [![Platform](https://img.shields.io/badge/HarmonyOS%20NEXT-5.0%2B%20(API%2012%2B)-0A59F7?style=flat-square)](https://developer.huawei.com/)
 [![Core](https://img.shields.io/badge/Core-Mihomo-10B981?style=flat-square)](https://github.com/MetaCubeX/mihomo)
-[![Release](https://img.shields.io/badge/Release-v1.0.3-2563EB?style=flat-square)](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.0.3)
+[![Release](https://img.shields.io/badge/Release-v1.1.0-2563EB?style=flat-square)](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0-orange?style=flat-square)](LICENSE)
 
 </div>
@@ -17,99 +17,113 @@
 
 ## 简介
 
-**Clash NEXT** 是为 HarmonyOS NEXT 开发的原生代理客户端，内置 Mihomo 内核。应用采用 ArkTS 和 ArkUI 构建，通过系统 VPN 接口管理连接，适配手机、折叠屏、平板和鸿蒙电脑。
+**Clash Via** 是专为 HarmonyOS NEXT 开发的原生代理客户端，内置 Mihomo 内核。应用采用 ArkTS 与 ArkUI 构建，通过 C++ Node-API 连接内核，使用鸿蒙原生 `VpnExtensionAbility` 建立系统 VPN 隧道，适配手机、折叠屏、平板及鸿蒙电脑（`2in1`）。
 
-[下载 v1.0.3](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.0.3) · [安装说明](#安装说明) · [反馈问题](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/issues)
+> **版本说明**　自 v1.1.0 起，Clash NEXT 正式更名为 Clash Via。
+
+---
 
 ## 界面设计
 
-### 先看连接状态，再看流量变化
+### 随窗口宽度切换布局
 
-打开仪表盘，顶部卡片显示代理状态、当前配置和运行时长。你可以在这里启停代理、切换模式，也可以向下查看实时流量曲线、当前节点和订阅余量。
+| 使用场景 | 导航与布局 |
+| :--- | :--- |
+| 手机竖屏、窄窗口 | 底部导航切换仪表盘、代理、配置、日志和设置。顶部显示实时网速，并提供代理开关。 |
+| 折叠屏展开、平板横屏、鸿蒙电脑 | 左侧导航栏可折叠，底部常驻代理状态和实时网速。右侧内容区可并排显示多张卡片。 |
+| 分屏与自由窗口 | 调整窗口大小时，卡片随可用宽度重新排列。弹窗内容可独立滚动。 |
 
-### 随窗口宽度调整布局
-
-手机竖屏下，常用页面集中在底部导航栏，顶部保留网速和代理开关。展开折叠屏或在平板、电脑上使用宽窗口时，导航移到左侧，信息卡片并排显示。侧栏还可以收起，只保留图标。
-
-### 自定义外观
-
-在「设置 → 通用 → 应用外观」中，可以跟随系统或单独选择深浅主题，调整字号，分别开关渐变背景和通透质感。背景透明度默认 40%，可在 0% 到 100% 之间调整，也可以一键恢复默认值。
+---
 
 ## 核心功能
 
-| 功能 | 可以做什么 |
-| --- | --- |
-| 代理控制 | 在规则、全局和直连模式间切换。通过桌面服务卡片、应用图标快捷操作或流量通知启停代理。 |
-| 配置管理 | 从订阅地址、剪贴板或本地 YAML 文件导入配置，也可以手动编写。支持编辑、校验、批量更新和运行中切换配置。 |
-| 分应用代理 | 指定哪些应用使用代理，或让选中的应用绕过代理。支持按应用名称查找和手动添加包名。 |
-| 连接与共享 | 网络异常中断后可自动尝试恢复连接。在可信网络中，可向同一局域网或热点下的设备共享代理。 |
-| 流量统计 | 分别查看本次连接、今日和累计的上传与下载量，并查看订阅用量和到期时间。 |
-| 日志与连接 | 按级别筛选日志、搜索关键词，查看活动连接详情或断开指定连接。 |
-| 数据迁移 | 用自设密码将配置和设置导出为加密文件。恢复前可核对导出时间、应用版本、配置数量和名称。 |
+### 1. 仪表盘（Dashboard）
+
+- **代理控制**　在顶部卡片启停代理，切换规则、全局和直连模式，查看当前配置与运行时长。
+- **流量统计**　查看实时速率曲线、本次连接、今日及累计上传与下载量，同时了解活动连接数和内核内存占用。
+- **策略与订阅**　查看当前策略组、所选节点、订阅余量及到期时间，可直接更新订阅、查看日志或进入网络设置。
+
+### 2. 配置与数据管理（Profiles & Data）
+
+- **配置管理**　通过订阅地址、剪贴板或本地 YAML 文件导入配置，也可以手动编写。支持编辑、复制、语法校验及批量更新，运行中切换配置无需手动重启代理。
+- **备份与恢复**　使用自设密码将配置和应用设置导出为加密文件。换机或重装后，使用备份密码恢复数据。
+
+### 3. 网络与分应用代理（Network & Access Control）
+
+- **分应用代理**　可指定仅让选中的应用使用代理，或让它们绕过代理。支持按类别筛选、搜索应用及手动添加包名，适用于卓易通、出境易等容器应用。
+- **连接与共享**　网络切换或连接异常中断后，可自动尝试恢复代理。开启局域网共享后，同一网络或热点下的其他设备可通过手动设置代理接入。
+
+### 4. 配置覆写与内核特性（Overrides & Core Features）
+
+- **配置覆写**　可单独调整代理端口、认证信息、绑定地址和日志级别，保留原始订阅文件。
+- **内核特性**　可调整统一延迟、TCP 并发连接和进程查找模式。配置覆写和内核特性可分别重置。
+- **Geo 数据库**　内置 GeoIP、GeoSite 和 ASN 数据库，可从本地导入替换。
+
+### 5. 桌面卡片与通知（Widgets & Notifications）
+
+- **桌面卡片**　提供 1×2 和 2×2 两种桌面卡片。两种尺寸均可查看连接状态、启停代理，大卡片还会显示当前配置名称。
+- **快捷操作**　长按桌面应用图标可开启或关闭代理。流量通知提供「断开代理」按钮。关闭流量通知后，应用会撤销该通知。
+
+### 6. 日志与连接管理（Logs & Connections）
+
+- 可按级别筛选日志、搜索关键词、暂停或恢复刷新，也可复制和清空日志。暂停状态在重启后保留。
+- 可查看活动连接详情，单独断开指定连接。代理启动失败时，应用会提示 VPN 冲突、网络不可用或授权被拒绝等原因。
 
 ---
 
 ## 安装说明
 
-从 [Releases](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/latest) 下载未签名安装包 `Clash-NEXT-v1.0.3-unsigned.hap` 和校验文件 `SHA256SUMS.txt`。安装包同时包含 `arm64-v8a` 和 `x86_64`，请使用自己的设备签名安装。
+### 方式一 · 使用签名工具安装
 
-<details>
-<summary>方式一：使用开源软件一键签名安装（推荐普通用户）</summary>
+1. 在 [Releases](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases) 下载对应版本的未签名 HAP 安装包。
+2. 在设备上开启开发者模式和 USB 调试或无线调试，连接电脑。
+3. 使用可信的鸿蒙签名工具，选择目标设备与 HAP 文件，按工具提示完成签名和安装。
 
-适合不安装 DevEco Studio 的用户，通过开源鸿蒙侧载签名工具完成一键签名与安装：
-1. 从 [Releases v1.0.3](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.0.3) 下载 `Clash-NEXT-v1.0.3-unsigned.hap`；
-2. 设备开启 **开发者模式** 与 **USB 调试 / 无线调试**，连接到电脑；
-3. 下载社区开源一键签名安装工具（如 GitHub 搜索支持 HarmonyOS NEXT 的开源 **Install-HAP / 鸿蒙自签名安装器** 或 `hap-sign-tool` 图形封装工具），在工具内登录华为开发者账号并选择本地 `.hap`，即可自动完成 UDID 绑定、申请证书签名并一键 `hdc install` 到设备。
+### 方式二 · 使用 AI 编程助手安装
 
-</details>
+电脑安装 DevEco Studio，配置 SDK 和调试签名。连接设备后，用具备终端操作能力的编程助手打开项目目录，发送以下指令，并将示例地址替换为实际设备地址。
 
-<details>
-<summary>方式二：让 AI 编程助手一键自动安装（推荐开发者/高效率）</summary>
+```text
+请使用本机 DevEco Studio SDK、Hvigor 和 hdc，连接鸿蒙设备 192.168.x.x:xxxxx，编译并签名当前项目，使用 hdc install -r 覆盖安装。安装后无需启动应用。
+```
 
-如果你正在使用具备终端操作能力的 AI 助手（如 **Antigravity、Cursor、Claude Code、Cline、Windsurf** 等）：
-1. 电脑安装好 **DevEco Studio**（确保自带 `hdc` 工具链，或至少一次通过 DevEco 登录账号生成过本机调试签名）；
-2. 设备开启 **无线调试**（记下 `<设备IP>:<端口>`）或插入 USB，在项目中用 AI 打开本仓库目录并发送指令即可一键完成编译、签名与安装：
-   ```text
-   请使用当前电脑上的 DevEco Studio SDK、hvigorw 和 hdc 工具链，连接我的鸿蒙设备 192.168.x.x:xxxxx，编译 ClashMeta（Clash NEXT）的 signed HAP 并执行 hdc install -r 安装到设备上，最后拉起应用验证。
-   ```
+### 方式三 · 手动签名并使用 hdc 安装
 
-</details>
+1. 在 [Releases](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases) 下载未签名 HAP 和对应的校验文件，核对文件校验值。
+2. 使用 DevEco Studio 或 AppGallery Connect 为目标设备准备签名证书和 Profile，通过 `hap-sign-tool` 完成签名。
+3. 通过 USB 或无线调试连接设备，将下方文件名替换为实际签名包名称后执行安装。
 
-<details>
-<summary>方式三：手动下载未签名 HAP 自签名并用 hdc 安装</summary>
+```bash
+hdc install -r app-signed.hap
+```
 
-1. 前往 [Releases v1.0.3](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.0.3) 下载 `Clash-NEXT-v1.0.3-unsigned.hap` 及校验文件 `SHA256SUMS.txt`；
-2. 使用华为开发者账号在 [AppGallery Connect](https://developer.huawei.com/) 或 DevEco Studio 中为目标设备 UDID 签发调试证书与 Profile（`.p12` / `.cer` / `.p7b`），利用 `hap-sign-tool` 对 `.hap` 完成签名得到 `Clash-NEXT-v1.0.3-signed.hap`；
-3. 连接设备（USB 或无线 `hdc tconn <设备IP>:<端口>`）后运行安装：
-   ```bash
-   hdc install -r Clash-NEXT-v1.0.3-signed.hap
-   ```
+### 方式四 · 从源码编译运行
 
-</details>
+克隆项目及对应版本的 Mihomo 源码。
 
-<details>
-<summary>方式四：从源码通过 DevEco Studio 编译运行</summary>
+```bash
+git clone https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT.git
+cd Clash-NEXT-for-HarmonyOS-NEXT
+git clone --depth=1 --branch v1.19.35 https://github.com/MetaCubeX/mihomo.git core/mihomo
+```
 
-1. 克隆仓库并拉取对应版本的 `mihomo` 核心源码（重新编译 `.a` 静态库时需要 Go 1.24+）：
-   ```bash
-   git clone https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT.git
-   cd Clash-NEXT-for-HarmonyOS-NEXT
-   git clone --depth=1 --branch v1.19.35 https://github.com/MetaCubeX/mihomo.git core/mihomo
-   ```
-   首次从源码构建时，在 PowerShell 设置 `DEVECO_SDK_HOME` 后运行 `.\core\scripts\build-core-ohos.ps1 -Arch all`，生成双架构静态库。
-2. 使用 DevEco Studio 打开根目录，在 `File → Project Structure → Signing Configs` 登录华为账号并勾选 `Automatically generate signature`，点击右上角 **Run (`entry`)** 自动签名并部署到设备。
+准备 Go 1.24 或更高版本，设置环境变量 `DEVECO_SDK_HOME`，在项目根目录使用 PowerShell 构建双架构静态库。
 
-</details>
+```powershell
+.\core\scripts\build-core-ohos.ps1 -Arch all
+```
+
+使用 DevEco Studio 打开项目，在 `File → Project Structure → Signing Configs` 中登录华为账号并勾选 `Automatically generate signature`，选择 `entry` 模块并点击 Run。
 
 ---
 
 ## 使用说明
 
-1. **首次连接**　在「配置 → 新建配置」中导入并选中配置，返回仪表盘点击「启动代理」，按系统提示授权 VPN。
-2. **分应用设置**　进入「设置 → 连接与共享 → 网络与 VPN」，选择要代理或绕过的应用。使用卓易通或出境易时，可直接选择对应的容器应用。
-3. **局域网共享**　在可信网络中开启「设置 → 连接与共享 → 局域网共享」。在接入设备的 Wi-Fi 设置中选择手动代理，按接入设备的 IPv4 地址匹配共享页中的网段，填写对应的主机名和端口。
-4. **换机与恢复**　在「设置 → 关于 → 帮助与文档 → 数据管理」中导出备份。恢复前请先停止代理，核对备份信息后再确认替换现有配置和设置。
-5. **意见反馈**　通过 [GitHub Issues](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/issues) 提交问题，或在「设置 → 关于 → 意见反馈」中复制邮箱。请隐去截图和日志里的订阅地址、密码及令牌。
+1. **首次使用**　阅读使用须知与用户协议，导入并选中配置，在仪表盘点击「启动代理」，按系统提示授权 VPN。
+2. **卓易通 / 出境易分流**　在「设置 → 连接与共享 → 网络与 VPN」中选择分应用代理模式并勾选对应容器，容器内应用将按同一模式分流。
+3. **局域网共享**　仅在可信网络中开启「设置 → 连接与共享 → 局域网共享」。在接入设备的 Wi-Fi 设置中选择手动代理，按该设备的 IPv4 地址匹配共享页中的网段，填写对应的主机名和端口。
+4. **换机与恢复**　在「设置 → 关于 → 帮助与文档 → 数据管理」中导出备份。恢复前先停止代理，输入备份密码，再确认替换现有配置和设置。
+5. **意见反馈**　在「设置 → 关于 → 意见反馈」点击复制邮箱。
 
 ---
 

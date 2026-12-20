@@ -1,4 +1,4 @@
-module clashmeta-ohos
+module clashvia-ohos
 
 go 1.24
 

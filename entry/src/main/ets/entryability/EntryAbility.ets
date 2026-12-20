@@ -133,7 +133,7 @@ export default class EntryAbility extends UIAbility {
 
   private syncMissionLabel(): void {
     try {
-      this.context.setMissionLabel('Clash NEXT').catch((err: Error) => {
+      this.context.setMissionLabel('Clash Via').catch((err: Error) => {
         hilog.warn(DOMAIN, TAG, 'setMissionLabel err: %{public}s', err.message);
       });
     } catch (err) {

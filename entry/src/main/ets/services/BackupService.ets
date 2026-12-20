@@ -41,7 +41,7 @@ export async function exportBackup(context: common.UIAbilityContext, password: s
   };
   const encrypted = await native.backupAsync(password, JSON.stringify(data), true);
   const opts = new picker.DocumentSaveOptions();
-  opts.newFileNames = ['Clash-NEXT-' + data.created + '.cnb'];
+  opts.newFileNames = ['Clash-Via-' + data.created + '.cnb'];
   const paths = await new picker.DocumentViewPicker(context).save(opts);
   if (!paths.length) { return false; }
   const file = fs.openSync(paths[0], fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);

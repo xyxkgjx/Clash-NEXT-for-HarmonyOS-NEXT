@@ -2,23 +2,23 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "Clash NEXT 纯血鸿蒙原生代理客户端"
+      "value": "Clash Via 纯血鸿蒙原生代理客户端"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "Clash NEXT 网络代理服务"
+      "value": "Clash Via 网络代理服务"
     },
     {
       "name": "EntryAbility_label",
-      "value": "Clash NEXT"
+      "value": "Clash Via"
     },
     {
       "name": "VpnExtAbility_desc",
-      "value": "Clash NEXT VPN 隧道核心服务"
+      "value": "Clash Via VPN 隧道核心服务"
     },
     {
       "name": "VpnExtAbility_label",
-      "value": "Clash NEXT VPN"
+      "value": "Clash Via VPN"
     }
   ]
 }

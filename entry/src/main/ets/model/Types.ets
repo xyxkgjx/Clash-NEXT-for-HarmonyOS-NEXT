@@ -15,7 +15,7 @@ export type ProxySortMode = 'default' | 'title' | 'delay';
 export type LogLevelFilter = 'all' | 'info' | 'warning' | 'error' | 'debug';
 
 export const APP_BUNDLE_NAME: string = 'com.hmcm.clashmeta';
-export const APP_VERSION_NAME: string = '1.0.3';
+export const APP_VERSION_NAME: string = '1.1.0';
 export const MIHOMO_CORE_VERSION: string = 'mihomo v1.19.35 (af0c8cd6)';
 export const DEFAULT_TRANSPARENCY: number = 40;
 export const DEFAULT_CONTROLLER_PORT: number = 19090;
@@ -360,7 +360,7 @@ export class AppPreferences {
   selectedMode: TunnelMode = 'rule';
   railCollapsed: boolean = false;
   logsPaused: boolean = false;
-  noticeTitle: string = 'Clash NEXT 已连接';
+  noticeTitle: string = 'Clash Via 已连接';
   receiveBeta: boolean = false;
   autoCheckUpdate: boolean = true;
 
@@ -801,7 +801,7 @@ export interface AppLocaleStrings {
 
 export const ZH_STRINGS: AppLocaleStrings = {
   extra: {},
-  appName: 'Clash NEXT',
+  appName: 'Clash Via',
   navDashboard: '仪表盘',
   navProxies: '代理',
   navProfiles: '配置',
@@ -891,11 +891,11 @@ export const ZH_STRINGS: AppLocaleStrings = {
   settingsApp: '应用与外观',
   settingsNetwork: '网络与 VPN',
   settingsOverride: '配置覆写',
-  settingsMeta: 'Meta 内核特性',
+  settingsMeta: '内核特性',
   settingsGeo: 'Geo 数据库',
   settingsHelp: '帮助与文档',
-  settingsAbout: '关于 Clash NEXT',
-  optionsUnavailableRunning: '网络底层选项在 Clash NEXT 运行时不可修改，请先停止服务',
+  settingsAbout: '关于 Clash Via',
+  optionsUnavailableRunning: '网络底层选项在 Clash Via 运行时不可修改，请先停止服务',
   appearance: '外观主题',
   themeSystem: '跟随系统',
   themeLight: '浅色模式',
@@ -971,7 +971,7 @@ export const ZH_STRINGS: AppLocaleStrings = {
   coreVersionLabel: 'mihomo 内核版本',
   clientVersionLabel: '客户端版本',
   disclaimerTitle: '开源与免责声明',
-  disclaimerBody: 'Clash NEXT 基于 MetaCubeX/mihomo (v1.19.35, GPL-3.0) 与 sing-tun / gVisor (Apache-2.0) 构建，内置 ClashMetaForAndroid (v2.11.38) 同源 GeoDB，采用 HarmonyOS NEXT 原生 VpnExtensionAbility 与 ArkUI 界面实现，仅用于网络技术学习与合法合规使用。',
+  disclaimerBody: 'Clash Via 基于 MetaCubeX/mihomo (v1.19.35, GPL-3.0) 与 sing-tun / gVisor (Apache-2.0) 构建，内置 ClashMetaForAndroid (v2.11.38) 同源 GeoDB，采用 HarmonyOS NEXT 原生 VpnExtensionAbility 与 ArkUI 界面实现，仅用于网络技术学习与合法合规使用。',
   copiedToast: '已复制到剪贴板',
   justNow: '刚刚',
   minutesAgo: '分钟前',
@@ -982,7 +982,7 @@ export const ZH_STRINGS: AppLocaleStrings = {
   localFileTag: '本地文件',
   urlTag: 'URL 订阅',
   applyRestartTip: '设置已保存；若服务正在运行，重连后生效',
-  noticeConnectedTitle: 'Clash NEXT 已连接',
+  noticeConnectedTitle: 'Clash Via 已连接',
   tapToStartVpn: '点击开启代理',
   directModeDesc: '全部流量直连，不经过代理策略',
   loadingGroupsHint: '正在加载策略组与节点...',
@@ -1028,8 +1028,8 @@ export const ZH_STRINGS: AppLocaleStrings = {
   snifferQuicOverrideDest: 'Sniff QUIC 覆盖目标',
   skipSrcAddress: '跳过源 IP 地址',
   skipDstAddress: '跳过目标 IP 地址',
-  resetMeta: '重置 Meta 特性',
-  resetMetaConfirm: '确定将所有 Meta 内核特性与嗅探参数恢复为默认状态吗？',
+  resetMeta: '重置内核特性',
+  resetMetaConfirm: '确定将所有 内核特性与嗅探参数恢复为默认状态吗？',
   noClipboardSubToast: '剪贴板中未检测到订阅链接',
   importingClipboardToast: '正在从剪贴板导入...',
   tabCustom: '自定义',
@@ -1040,7 +1040,7 @@ export const ZH_STRINGS: AppLocaleStrings = {
   vpnErrInvalidParam: 'VPN 网络配置参数无效，请检查“设置 → 网络与 VPN”中的分应用包名或路由设置。',
   vpnErrCoreConfig: '配置文件校验或内核启动失败，请检查当前激活的配置文件是否存在语法错误或端口冲突。',
   vpnErrTimeout: 'VPN 后台服务启动超时，未收到内核就绪响应。请检查系统 VPN 授权状态及应用联网权限后重试。',
-  vpnErrAppNetworkBlocked: '应用联网权限已被系统限制，无法与本地代理内核通信。请前往系统「设置 → 应用与服务 → Clash NEXT → 流量使用/联网权限」开启 WLAN 与移动数据后重试。',
+  vpnErrAppNetworkBlocked: '应用联网权限已被系统限制，无法与本地代理内核通信。请前往系统「设置 → 应用与服务 → Clash Via → 流量使用/联网权限」开启 WLAN 与移动数据后重试。',
   vpnErrNoNetwork: '当前设备未连接网络（WLAN 与移动数据均不可用），无法启动代理。请恢复网络连接后重试。',
   vpnErrServiceUnavail: '无法连接鸿蒙系统 VPN 服务（2200002），请稍后重试或重启应用。',
   vpnErrUnknown: 'VPN 服务启动失败，请查看下方错误详情后重试。',
@@ -1064,7 +1064,7 @@ export const ZH_STRINGS: AppLocaleStrings = {
 
 export const EN_STRINGS: AppLocaleStrings = {
   extra: {},
-  appName: 'Clash NEXT',
+  appName: 'Clash Via',
   navDashboard: 'Dashboard',
   navProxies: 'Proxies',
   navProfiles: 'Profiles',
@@ -1107,7 +1107,7 @@ export const EN_STRINGS: AppLocaleStrings = {
   delayTestBtn: 'Test Delay',
   testingDelay: 'Testing...',
   noProxyGroupsHint: 'No proxy groups available',
-  startVpnToManageProxies: 'Start Clash NEXT VPN to test latency and switch nodes',
+  startVpnToManageProxies: 'Start Clash Via VPN to test latency and switch nodes',
   proxyProvidersTitle: 'Proxy Providers',
   ruleProvidersTitle: 'Rule Providers',
   updateAll: 'Update All',
@@ -1154,11 +1154,11 @@ export const EN_STRINGS: AppLocaleStrings = {
   settingsApp: 'Application',
   settingsNetwork: 'Network & VPN',
   settingsOverride: 'Override',
-  settingsMeta: 'Meta Features',
+  settingsMeta: 'Core Features',
   settingsGeo: 'Geo Databases',
   settingsHelp: 'Help & Docs',
-  settingsAbout: 'About Clash NEXT',
-  optionsUnavailableRunning: 'Options are unavailable while Clash NEXT is running',
+  settingsAbout: 'About Clash Via',
+  optionsUnavailableRunning: 'Options are unavailable while Clash Via is running',
   appearance: 'Appearance',
   themeSystem: 'Follow System',
   themeLight: 'Light',
@@ -1234,7 +1234,7 @@ export const EN_STRINGS: AppLocaleStrings = {
   coreVersionLabel: 'mihomo Core',
   clientVersionLabel: 'Client Version',
   disclaimerTitle: 'Open Source & Disclaimer',
-  disclaimerBody: 'Clash NEXT is built on MetaCubeX/mihomo (v1.19.35, GPL-3.0) and sing-tun / gVisor (Apache-2.0), bundling GeoDB aligned with ClashMetaForAndroid (v2.11.38). Native HarmonyOS NEXT VpnExtensionAbility & ArkUI client for research and legitimate use only.',
+  disclaimerBody: 'Clash Via is built on MetaCubeX/mihomo (v1.19.35, GPL-3.0) and sing-tun / gVisor (Apache-2.0), bundling GeoDB aligned with ClashMetaForAndroid (v2.11.38). Native HarmonyOS NEXT VpnExtensionAbility & ArkUI client for research and legitimate use only.',
   copiedToast: 'Copied to clipboard',
   justNow: 'just now',
   minutesAgo: 'm ago',
@@ -1245,7 +1245,7 @@ export const EN_STRINGS: AppLocaleStrings = {
   localFileTag: 'File',
   urlTag: 'URL',
   applyRestartTip: 'Saved; reconnect VPN to apply runtime changes',
-  noticeConnectedTitle: 'Clash NEXT Connected',
+  noticeConnectedTitle: 'Clash Via Connected',
   tapToStartVpn: 'Tap to start VPN',
   directModeDesc: 'Direct Connection (No Proxy)',
   loadingGroupsHint: 'Loading proxy groups...',
@@ -1291,8 +1291,8 @@ export const EN_STRINGS: AppLocaleStrings = {
   snifferQuicOverrideDest: 'Sniff QUIC Override Dest',
   skipSrcAddress: 'Skip Source IP',
   skipDstAddress: 'Skip Dest IP',
-  resetMeta: 'Reset Meta Features',
-  resetMetaConfirm: 'Reset all Meta features and sniffer options to defaults?',
+  resetMeta: 'Reset Core Features',
+  resetMetaConfirm: 'Reset all core features and sniffer options to defaults?',
   noClipboardSubToast: 'No subscription link found in clipboard',
   importingClipboardToast: 'Importing from clipboard...',
   tabCustom: 'Custom',
@@ -1303,7 +1303,7 @@ export const EN_STRINGS: AppLocaleStrings = {
   vpnErrInvalidParam: 'Invalid VPN configuration parameters. Please check your Network & VPN settings.',
   vpnErrCoreConfig: 'Profile validation or mihomo core failed to start. Please inspect the active profile YAML or port conflicts.',
   vpnErrTimeout: 'VPN service startup timed out waiting for the core to become ready. Please check VPN authorization and app network permissions, then retry.',
-  vpnErrAppNetworkBlocked: 'App network access is restricted by the system, preventing communication with the local proxy core. Please allow WLAN & cellular data for Clash NEXT in system settings and try again.',
+  vpnErrAppNetworkBlocked: 'App network access is restricted by the system, preventing communication with the local proxy core. Please allow WLAN & cellular data for Clash Via in system settings and try again.',
   vpnErrNoNetwork: 'Device is offline (no active WLAN or cellular connection). Please reconnect to a network and try again.',
   vpnErrServiceUnavail: 'Unable to connect to the HarmonyOS VPN system service (2200002). Please retry or restart the app.',
   vpnErrUnknown: 'Failed to start VPN service. See technical details below.',

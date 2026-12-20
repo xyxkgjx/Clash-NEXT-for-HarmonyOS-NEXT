@@ -44,7 +44,7 @@ export struct BackupPanel {
         if (!data || this.mode !== 'import') { return; }
         this.preview = data;
         this.password = '';
-        this.summary = 'Clash NEXT  v' + data.version + '  ·  ' + new Date(data.created).toLocaleString() +
+        this.summary = 'Clash Via  v' + data.version + '  ·  ' + new Date(data.created).toLocaleString() +
           '\n' + this.strings.navProfiles + '  ' + data.profiles.length + '  ·  ' +
           data.profiles.slice(0, 6).map((p) => p.name).join(' / ') + (data.profiles.length > 6 ? ' …' : '');
         return;

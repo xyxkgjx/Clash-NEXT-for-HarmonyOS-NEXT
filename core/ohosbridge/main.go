@@ -709,7 +709,7 @@ func ClashStart(paramsJson *C.char) *C.char {
 	startedAt = time.Now()
 	stateMu.Unlock()
 
-	log.Infoln("[OHOS] Clash NEXT core started (stack=%s, fd=%d, ctrl=%s)", p.TunStack, p.TunFd, p.ControllerAddr)
+	log.Infoln("[OHOS] Clash Via core started (stack=%s, fd=%d, ctrl=%s)", p.TunStack, p.TunFd, p.ControllerAddr)
 	return nil
 }
 
