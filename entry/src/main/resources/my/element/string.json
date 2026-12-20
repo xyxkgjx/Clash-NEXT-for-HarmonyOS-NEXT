@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "ချိတ်ဆက်ပါ။"
+    },
+    {
+      "name": "disconnect",
+      "value": "အဆက်အသွယ်ဖြတ်ပါ။"
+    },
+    {
+      "name": "connected",
+      "value": "ချိတ်ဆက်ထားသည်။"
+    },
+    {
+      "name": "disconnected",
+      "value": "အဆက်ပြတ်သွားသည်။"
+    },
+    {
+      "name": "form_switch",
+      "value": "အမြန်ပြောင်း"
+    },
+    {
+      "name": "form_strip",
+      "value": "ချိတ်ဆက်မှုအခြေအနေ"
+    },
+    {
+      "name": "form_panel",
+      "value": "ပရောက်စီထိန်းချုပ်မှု"
+    }
+  ]
+}

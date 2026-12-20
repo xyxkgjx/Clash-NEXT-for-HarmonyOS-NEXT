@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Qoşun"
+    },
+    {
+      "name": "disconnect",
+      "value": "Bağlantını kəsin"
+    },
+    {
+      "name": "connected",
+      "value": "Qoşuldu"
+    },
+    {
+      "name": "disconnected",
+      "value": "Bağlantı kəsildi"
+    },
+    {
+      "name": "form_switch",
+      "value": "Sürətli keçid"
+    },
+    {
+      "name": "form_strip",
+      "value": "Bağlantı vəziyyəti"
+    },
+    {
+      "name": "form_panel",
+      "value": "Proksi nəzarəti"
+    }
+  ]
+}

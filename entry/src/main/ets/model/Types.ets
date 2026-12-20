@@ -15,7 +15,7 @@ export type ProxySortMode = 'default' | 'title' | 'delay';
 export type LogLevelFilter = 'all' | 'info' | 'warning' | 'error' | 'debug';
 
 export const APP_BUNDLE_NAME: string = 'com.hmcm.clashmeta';
-export const APP_VERSION_NAME: string = '1.0.2';
+export const APP_VERSION_NAME: string = '1.0.3';
 export const MIHOMO_CORE_VERSION: string = 'mihomo v1.19.35 (af0c8cd6)';
 export const DEFAULT_TRANSPARENCY: number = 40;
 export const DEFAULT_CONTROLLER_PORT: number = 19090;
@@ -361,6 +361,7 @@ export class AppPreferences {
   railCollapsed: boolean = false;
   logsPaused: boolean = false;
   noticeTitle: string = 'Clash NEXT 已连接';
+  receiveBeta: boolean = false;
   autoCheckUpdate: boolean = true;
 
   clone(): AppPreferences {
@@ -380,6 +381,7 @@ export class AppPreferences {
     c.railCollapsed = this.railCollapsed;
     c.logsPaused = this.logsPaused;
     c.noticeTitle = this.noticeTitle;
+    c.receiveBeta = this.receiveBeta;
     c.autoCheckUpdate = this.autoCheckUpdate;
     return c;
   }
@@ -535,6 +537,7 @@ export interface GeoFileStatus {
 }
 
 export interface AppLocaleStrings {
+  extra: Record<string, string>;
   appName: string;
   navDashboard: string;
   navProxies: string;
@@ -797,6 +800,7 @@ export interface AppLocaleStrings {
 }
 
 export const ZH_STRINGS: AppLocaleStrings = {
+  extra: {},
   appName: 'Clash NEXT',
   navDashboard: '仪表盘',
   navProxies: '代理',
@@ -1059,6 +1063,7 @@ export const ZH_STRINGS: AppLocaleStrings = {
 };
 
 export const EN_STRINGS: AppLocaleStrings = {
+  extra: {},
   appName: 'Clash NEXT',
   navDashboard: 'Dashboard',
   navProxies: 'Proxies',

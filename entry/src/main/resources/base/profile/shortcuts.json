@@ -1,0 +1,26 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "connect",
+      "label": "$string:connect",
+      "icon": "$media:launch_rounded",
+      "wants": [
+        {
+          "bundleName": "com.hmcm.clashmeta",
+          "abilityName": "ConnectAbility"
+        }
+      ]
+    },
+    {
+      "shortcutId": "disconnect",
+      "label": "$string:disconnect",
+      "icon": "$media:launch_rounded",
+      "wants": [
+        {
+          "bundleName": "com.hmcm.clashmeta",
+          "abilityName": "DisconnectAbility"
+        }
+      ]
+    }
+  ]
+}

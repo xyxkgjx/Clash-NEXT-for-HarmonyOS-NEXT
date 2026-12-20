@@ -746,6 +746,15 @@ func ClashNetworkChanged() {
 	})
 }
 
+//export ClashBackupCrypt
+func ClashBackupCrypt(password, data *C.char, encrypt C.int) *C.char {
+	out, err := backupCrypt(C.GoString(password), C.GoString(data), encrypt != 0)
+	if err != nil {
+		return nil
+	}
+	return C.CString(out)
+}
+
 //export ClashValidateConfig
 func ClashValidateConfig(homeDir, configPath *C.char, proxyCount, groupCount, ruleCount *C.int32_t) *C.char {
 	home := C.GoString(homeDir)

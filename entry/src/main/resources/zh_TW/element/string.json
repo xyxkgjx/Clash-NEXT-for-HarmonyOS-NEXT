@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "連接"
+    },
+    {
+      "name": "disconnect",
+      "value": "斷開連接"
+    },
+    {
+      "name": "connected",
+      "value": "已連接"
+    },
+    {
+      "name": "disconnected",
+      "value": "已斷開連接"
+    },
+    {
+      "name": "form_switch",
+      "value": "快速開關"
+    },
+    {
+      "name": "form_strip",
+      "value": "連線狀態"
+    },
+    {
+      "name": "form_panel",
+      "value": "代理控制"
+    }
+  ]
+}

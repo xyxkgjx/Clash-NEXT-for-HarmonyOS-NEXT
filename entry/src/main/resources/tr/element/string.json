@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Bağlan"
+    },
+    {
+      "name": "disconnect",
+      "value": "Bağlantıyı kes"
+    },
+    {
+      "name": "connected",
+      "value": "Bağlı"
+    },
+    {
+      "name": "disconnected",
+      "value": "Bağlantı kesildi"
+    },
+    {
+      "name": "form_switch",
+      "value": "Hızlı geçiş"
+    },
+    {
+      "name": "form_strip",
+      "value": "Bağlantı durumu"
+    },
+    {
+      "name": "form_panel",
+      "value": "Proxy kontrolü"
+    }
+  ]
+}

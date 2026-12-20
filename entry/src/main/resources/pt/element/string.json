@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Conectar"
+    },
+    {
+      "name": "disconnect",
+      "value": "Desconectar"
+    },
+    {
+      "name": "connected",
+      "value": "Conectado"
+    },
+    {
+      "name": "disconnected",
+      "value": "Desconectado"
+    },
+    {
+      "name": "form_switch",
+      "value": "Troca rápida"
+    },
+    {
+      "name": "form_strip",
+      "value": "Status da conexão"
+    },
+    {
+      "name": "form_panel",
+      "value": "Controle de proxy"
+    }
+  ]
+}

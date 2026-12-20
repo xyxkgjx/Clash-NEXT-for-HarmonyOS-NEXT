@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "연결하다"
+    },
+    {
+      "name": "disconnect",
+      "value": "연결 끊기"
+    },
+    {
+      "name": "connected",
+      "value": "연결됨"
+    },
+    {
+      "name": "disconnected",
+      "value": "연결이 끊김"
+    },
+    {
+      "name": "form_switch",
+      "value": "퀵 스위치"
+    },
+    {
+      "name": "form_strip",
+      "value": "연결 상태"
+    },
+    {
+      "name": "form_panel",
+      "value": "프록시 제어"
+    }
+  ]
+}

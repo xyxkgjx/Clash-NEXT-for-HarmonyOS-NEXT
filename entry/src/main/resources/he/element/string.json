@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "התחבר"
+    },
+    {
+      "name": "disconnect",
+      "value": "התנתק"
+    },
+    {
+      "name": "connected",
+      "value": "מחובר"
+    },
+    {
+      "name": "disconnected",
+      "value": "מנותק"
+    },
+    {
+      "name": "form_switch",
+      "value": "מעבר מהיר"
+    },
+    {
+      "name": "form_strip",
+      "value": "מצב חיבור"
+    },
+    {
+      "name": "form_panel",
+      "value": "בקרת פרוקסי"
+    }
+  ]
+}

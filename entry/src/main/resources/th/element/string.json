@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "เชื่อมต่อ"
+    },
+    {
+      "name": "disconnect",
+      "value": "ตัดการเชื่อมต่อ"
+    },
+    {
+      "name": "connected",
+      "value": "เชื่อมต่อแล้ว"
+    },
+    {
+      "name": "disconnected",
+      "value": "ตัดการเชื่อมต่อแล้ว"
+    },
+    {
+      "name": "form_switch",
+      "value": "สวิตช์ด่วน"
+    },
+    {
+      "name": "form_strip",
+      "value": "สถานะการเชื่อมต่อ"
+    },
+    {
+      "name": "form_panel",
+      "value": "การควบคุมพร็อกซี"
+    }
+  ]
+}

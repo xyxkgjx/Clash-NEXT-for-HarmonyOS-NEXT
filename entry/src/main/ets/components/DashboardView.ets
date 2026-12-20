@@ -26,6 +26,7 @@ export struct DashboardView {
   @Prop activeProfile: ProfileItem | null = null;
   @Prop primaryGroup: ProxyGroup | null = null;
   @Prop primaryNodeDelay: number = 0;
+  @Prop testingPrimaryDelay: boolean = false;
   @Prop downHistory: number[] = [];
   @Prop upHistory: number[] = [];
   @Prop @Watch('onHistoryTick') historyTick: number = 0;
@@ -459,13 +460,13 @@ export struct DashboardView {
         })
 
       Row({ space: 10 }) {
-        this.trafficTile(this.strings.cancel === 'Cancel' ? 'Today' : '今日流量', true)
-        this.trafficTile(this.strings.cancel === 'Cancel' ? 'All time' : '累计流量', false)
+        this.trafficTile(this.strings.extra['today'], true)
+        this.trafficTile(this.strings.totalTraffic, false)
       }.width('100%')
 
       Row({ space: 10 }) {
         Column({ space: 3 }) {
-          Text(this.strings.cancel === 'Cancel' ? 'Session' : '本次流量')
+          Text(this.strings.extra['session'])
             .fontSize(this.sz(11.5))
             .fontColor(this.palette.textMuted)
           Text(`↓ ${formatBytes(this.snapshot.downTotal)} · ↑ ${formatBytes(this.snapshot.upTotal)}`)
@@ -589,13 +590,23 @@ export struct DashboardView {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
-          Text(this.primaryNodeDelay > 0 ? `${this.primaryNodeDelay} ms` : '--')
-            .fontSize(this.sz(12.5))
-            .fontWeight(600)
-            .fontColor(this.getDelayColor(this.primaryNodeDelay))
+          if (this.testingPrimaryDelay) {
+            Row() {
+              LoadingProgress().width(16).height(16).color(this.palette.accent)
+                .accessibilityText(this.strings.testingDelay)
+            }
             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
             .borderRadius(10)
-            .backgroundColor(this.getDelaySoftBg(this.primaryNodeDelay))
+            .backgroundColor(this.palette.bgChipActive)
+          } else {
+            Text(this.primaryNodeDelay > 0 ? `${this.primaryNodeDelay} ms` : '--')
+              .fontSize(this.sz(12.5))
+              .fontWeight(600)
+              .fontColor(this.getDelayColor(this.primaryNodeDelay))
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(10)
+              .backgroundColor(this.getDelaySoftBg(this.primaryNodeDelay))
+          }
         }
         .width('100%')
       } else if (this.isRunning) {

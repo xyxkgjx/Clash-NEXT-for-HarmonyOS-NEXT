@@ -84,7 +84,7 @@
         "description": "$string:EntryAbility_desc",
         "icon": "$media:layered_image",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon",
+        "startWindowIcon": "$media:launch_rounded",
         "startWindowBackground": "$color:start_window_background",
         "launchType": "singleton",
         "exported": true,
@@ -126,7 +126,33 @@
               }
             ]
           }
+        ],
+        "metadata": [
+          {
+            "name": "ohos.ability.shortcuts",
+            "resource": "$profile:shortcuts"
+          }
         ]
+      },
+      {
+        "name": "ConnectAbility",
+        "srcEntry": "./ets/entryability/ProxyControl.ets",
+        "exported": false,
+        "launchType": "singleton",
+        "startWindowIcon": "$media:launch_rounded",
+        "startWindowBackground": "$color:start_window_background",
+        "removeMissionAfterTerminate": true,
+        "excludeFromMissions": true
+      },
+      {
+        "name": "DisconnectAbility",
+        "srcEntry": "./ets/entryability/ProxyControl.ets",
+        "exported": false,
+        "launchType": "singleton",
+        "startWindowIcon": "$media:launch_rounded",
+        "startWindowBackground": "$color:start_window_background",
+        "removeMissionAfterTerminate": true,
+        "excludeFromMissions": true
       }
     ],
     "extensionAbilities": [
@@ -138,6 +164,18 @@
         "label": "$string:VpnExtAbility_label",
         "type": "vpn",
         "exported": false
+      },
+      {
+        "name": "ProxyForms",
+        "srcEntry": "./ets/forms/ProxyForms.ets",
+        "type": "form",
+        "exported": true,
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:proxy_forms"
+          }
+        ]
       }
     ]
   }

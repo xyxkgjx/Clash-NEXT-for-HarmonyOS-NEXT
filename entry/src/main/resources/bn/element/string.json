@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "সংযোগ করুন"
+    },
+    {
+      "name": "disconnect",
+      "value": "সংযোগ বিচ্ছিন্ন করুন"
+    },
+    {
+      "name": "connected",
+      "value": "সংযুক্ত"
+    },
+    {
+      "name": "disconnected",
+      "value": "সংযোগ বিচ্ছিন্ন"
+    },
+    {
+      "name": "form_switch",
+      "value": "দ্রুত সুইচ"
+    },
+    {
+      "name": "form_strip",
+      "value": "সংযোগের অবস্থা"
+    },
+    {
+      "name": "form_panel",
+      "value": "প্রক্সি নিয়ন্ত্রণ"
+    }
+  ]
+}

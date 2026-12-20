@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "இணைக்கவும்"
+    },
+    {
+      "name": "disconnect",
+      "value": "துண்டிக்கவும்"
+    },
+    {
+      "name": "connected",
+      "value": "இணைக்கப்பட்டது"
+    },
+    {
+      "name": "disconnected",
+      "value": "துண்டிக்கப்பட்டது"
+    },
+    {
+      "name": "form_switch",
+      "value": "விரைவு சுவிட்ச்"
+    },
+    {
+      "name": "form_strip",
+      "value": "இணைப்பு நிலை"
+    },
+    {
+      "name": "form_panel",
+      "value": "ப்ராக்ஸி கட்டுப்பாடு"
+    }
+  ]
+}

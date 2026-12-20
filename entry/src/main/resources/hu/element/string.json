@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Csatlakozás"
+    },
+    {
+      "name": "disconnect",
+      "value": "Leválasztás"
+    },
+    {
+      "name": "connected",
+      "value": "Csatlakozva"
+    },
+    {
+      "name": "disconnected",
+      "value": "Lekapcsolva"
+    },
+    {
+      "name": "form_switch",
+      "value": "Gyors váltás"
+    },
+    {
+      "name": "form_strip",
+      "value": "Kapcsolat állapota"
+    },
+    {
+      "name": "form_panel",
+      "value": "Proxy vezérlés"
+    }
+  ]
+}

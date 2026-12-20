@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Povežite se"
+    },
+    {
+      "name": "disconnect",
+      "value": "Prekini povezavo"
+    },
+    {
+      "name": "connected",
+      "value": "Povezan"
+    },
+    {
+      "name": "disconnected",
+      "value": "Prekinjena povezava"
+    },
+    {
+      "name": "form_switch",
+      "value": "Hitri preklop"
+    },
+    {
+      "name": "form_strip",
+      "value": "Stanje povezave"
+    },
+    {
+      "name": "form_panel",
+      "value": "Proxy nadzor"
+    }
+  ]
+}

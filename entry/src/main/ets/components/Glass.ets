@@ -46,6 +46,13 @@ export class MenuAnchor {
   x: number;
   y: number;
 
+  static at(key: string, x: number, y: number): MenuAnchor {
+    const anchor = new MenuAnchor(key);
+    anchor.x = x;
+    anchor.y = y;
+    return anchor;
+  }
+
   constructor(key: string = '', event?: ClickEvent) {
     this.key = key;
     this.x = event?.windowX ?? 0;

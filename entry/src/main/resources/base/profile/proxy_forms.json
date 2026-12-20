@@ -1,0 +1,65 @@
+{
+  "forms": [
+    {
+      "name": "Switch",
+      "displayName": "$string:form_switch",
+      "description": "$string:EntryAbility_label",
+      "src": "./ets/forms/SwitchCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "isDefault": false,
+      "isDynamic": true,
+      "colorMode": "auto",
+      "updateEnabled": true,
+      "updateDuration": 1,
+      "defaultDimension": "1*1",
+      "supportDimensions": [
+        "1*1"
+      ],
+      "renderingMode": "autoColor"
+    },
+    {
+      "name": "Strip",
+      "displayName": "$string:form_strip",
+      "description": "$string:EntryAbility_label",
+      "src": "./ets/forms/StripCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "isDefault": false,
+      "isDynamic": true,
+      "colorMode": "auto",
+      "updateEnabled": true,
+      "updateDuration": 1,
+      "defaultDimension": "1*2",
+      "supportDimensions": [
+        "1*2"
+      ]
+    },
+    {
+      "name": "Panel",
+      "displayName": "$string:form_panel",
+      "description": "$string:EntryAbility_label",
+      "src": "./ets/forms/PanelCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "isDefault": true,
+      "isDynamic": true,
+      "colorMode": "auto",
+      "updateEnabled": true,
+      "updateDuration": 1,
+      "defaultDimension": "2*2",
+      "supportDimensions": [
+        "2*2"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "కనెక్ట్ చేయండి"
+    },
+    {
+      "name": "disconnect",
+      "value": "డిస్‌కనెక్ట్ చేయండి"
+    },
+    {
+      "name": "connected",
+      "value": "కనెక్ట్ చేయబడింది"
+    },
+    {
+      "name": "disconnected",
+      "value": "డిస్‌కనెక్ట్ చేయబడింది"
+    },
+    {
+      "name": "form_switch",
+      "value": "త్వరిత స్విచ్"
+    },
+    {
+      "name": "form_strip",
+      "value": "కనెక్షన్ స్థితి"
+    },
+    {
+      "name": "form_panel",
+      "value": "ప్రాక్సీ నియంత్రణ"
+    }
+  ]
+}

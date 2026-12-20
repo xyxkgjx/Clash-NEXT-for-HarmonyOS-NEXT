@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "الاتصال"
+    },
+    {
+      "name": "disconnect",
+      "value": "قطع الاتصال"
+    },
+    {
+      "name": "connected",
+      "value": "متصل"
+    },
+    {
+      "name": "disconnected",
+      "value": "غير متصل"
+    },
+    {
+      "name": "form_switch",
+      "value": "التبديل السريع"
+    },
+    {
+      "name": "form_strip",
+      "value": "حالة الاتصال"
+    },
+    {
+      "name": "form_panel",
+      "value": "التحكم بالوكيل"
+    }
+  ]
+}

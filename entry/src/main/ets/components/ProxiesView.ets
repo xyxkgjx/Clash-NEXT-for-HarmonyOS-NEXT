@@ -24,6 +24,8 @@ interface NodeRowItem {
 
 @Component
 export struct ProxiesView {
+  @Prop listLayout: boolean = false;
+  onChangeLayout: (list: boolean) => void = () => {};
   @Consume sharedMenu: MenuAnchor;
   @Prop isRunning: boolean = false;
   @Prop mode: TunnelMode = 'rule';
@@ -33,7 +35,7 @@ export struct ProxiesView {
   @Prop ruleProviders: RuleProviderItem[] = [];
   @Prop activeGroupIndex: number = 0;
   @Prop sortMode: ProxySortMode = 'default';
-  @Prop isTesting: boolean = false;
+  @Prop testingGroupName: string = '';
   @Prop testingNodeName: string = '';
   @Prop updatingProviderName: string = '';
   @Prop isWideScreen: boolean = false;
@@ -279,11 +281,11 @@ export struct ProxiesView {
   private getMaxAllowedColumns(): number {
     const actualWidth = this.contentWidthVp > 0 ? this.contentWidthVp : (this.isWideScreen ? 760 : 360);
     const avail = Math.max(200, actualWidth - 28);
-    return Math.max(1, Math.min(4, Math.floor((avail + 8) / 158)));
+    return Math.max(1, Math.min(4, Math.floor((avail + 8) / (avail < 405 ? 160 : 186))));
   }
 
   private getEffectiveColumns(): number {
-    return this.getMaxAllowedColumns();
+    return this.listLayout ? 1 : this.getMaxAllowedColumns();
   }
 
   private getEstimatedCardWidth(): number {
@@ -351,15 +353,16 @@ export struct ProxiesView {
   @Builder
   buildTopHeader() {
     Column({ space: this.isCompactHeight() ? 6 : 10 }) {
-      Row({ space: 10 }) {
+      Row({ space: this.contentWidthVp < 450 ? 5 : 10 }) {
         Row({ space: 4 }) {
           Row() {
             Text(this.strings.proxiesTabNodes)
-              .fontSize(this.sz(13.5))
+              .fontSize(this.sz(13.5)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontWeight(this.subTab === 'nodes' ? 600 : FontWeight.Medium)
               .fontColor(this.subTab === 'nodes' ? this.palette.textPrimary : this.palette.textMuted)
           }
-          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .constraintSize({ maxWidth: '49%' })
+          .padding({ left: 8, right: 8, top: 7, bottom: 7 })
           .borderRadius(10)
           .backgroundColor(
             this.resolveBg(
@@ -382,11 +385,12 @@ export struct ProxiesView {
 
           Row() {
             Text(this.strings.proxiesTabProviders)
-              .fontSize(this.sz(13.5))
+              .fontSize(this.sz(13.5)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontWeight(this.subTab === 'providers' ? 600 : FontWeight.Medium)
               .fontColor(this.subTab === 'providers' ? this.palette.textPrimary : this.palette.textMuted)
           }
-          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .constraintSize({ maxWidth: '49%' })
+          .padding({ left: 8, right: 8, top: 7, bottom: 7 })
           .borderRadius(10)
           .backgroundColor(
             this.resolveBg(
@@ -407,6 +411,7 @@ export struct ProxiesView {
             this.subTab = 'providers';
           })
         }
+        .constraintSize({ maxWidth: this.subTab === 'nodes' && this.isRunning ? '52%' : '100%' })
         .padding(3)
         .borderRadius(12)
         .backgroundColor(this.palette.bgInput)
@@ -414,6 +419,12 @@ export struct ProxiesView {
         Blank()
 
         if (this.subTab === 'nodes' && this.isRunning && this.groups.length > 0) {
+          Text(this.listLayout ? '⊞' : '☷')
+            .fontSize(20).fontColor(this.palette.textPrimary).textAlign(TextAlign.Center)
+            .width(34).height(36).borderRadius(10)
+            .attributeModifier(new GlassSurface(this.palette, 'button'))
+            .accessibilityText(this.listLayout ? this.strings.extra['grid'] : this.strings.extra['list'])
+            .onClick(() => this.onChangeLayout(!this.listLayout))
           Row() {
             Text('⇅')
               .fontSize(this.sz(15))
@@ -433,6 +444,18 @@ export struct ProxiesView {
           .onTouch((ev: TouchEvent) => {
             this.handleTouch('btn_sort', ev);
           })
+          .onMouse((ev: MouseEvent) => {
+            if (ev.button === MouseButton.Right && ev.action === MouseAction.Press) {
+              ev.stopPropagation();
+              this.sharedMenu = MenuAnchor.at('sort', ev.windowX, ev.windowY);
+            }
+          })
+          .gesture(LongPressGesture({ duration: 480 }).onAction((ev: GestureEvent) => {
+            const finger = ev.fingerList[0];
+            if (finger) {
+              this.sharedMenu = MenuAnchor.at('sort', finger.globalX, finger.globalY);
+            }
+          }))
           .onClick((event: ClickEvent) => {
             this.clearHover();
             this.sharedMenu = new MenuAnchor('sort', event);
@@ -440,31 +463,36 @@ export struct ProxiesView {
 
           Button({ type: ButtonType.Normal }) {
             Row({ space: 6 }) {
-              if (this.isTesting) {
+              if (this.testingGroupName.length > 0) {
                 LoadingProgress().width(15).height(15).color('#FFFFFF')
               } else {
                 Text('⚡').fontSize(this.sz(13)).fontColor('#FFFFFF')
               }
-              Text(this.isTesting ? this.strings.testingDelay : this.strings.delayTestBtn)
+              if (this.contentWidthVp >= 450) {
+                Text(this.testingGroupName.length > 0 ? this.strings.testingDelay : this.strings.delayTestBtn)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontSize(this.sz(13))
                 .fontWeight(600)
                 .fontColor('#FFFFFF')
+              }
             }
             .padding({ left: 12, right: 12 })
           }
           .height(36)
+          .constraintSize({ maxWidth: this.contentWidthVp < 450 ? 38 : '24%' })
+          .accessibilityText(this.strings.delayTestBtn)
           .borderRadius(10)
           .backgroundColor(this.resolveBg('btn_test_delay', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
           .stateEffect(false)
-          .enabled(!this.isTesting)
+          .enabled(this.testingGroupName.length === 0)
           .hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean) => {
-            if (!this.isTesting) {
+            if (this.testingGroupName.length === 0) {
               this.handleHover('btn_test_delay', isHover);
             }
           })
           .onTouch((ev: TouchEvent) => {
-            if (!this.isTesting) {
+            if (this.testingGroupName.length === 0) {
               this.handleTouch('btn_test_delay', ev);
             }
           })
@@ -619,10 +647,12 @@ export struct ProxiesView {
       .layoutWeight(1)
 
       Row({ space: 4 }) {
-        Text('⚡')
-          .fontSize(this.sz(12))
-          .fontColor(this.palette.accent)
-        Text(this.strings.delayTestBtn)
+        if (this.testingGroupName === grp.name) {
+          LoadingProgress().width(13).height(13).color(this.palette.accent)
+        } else {
+          Text('⚡').fontSize(this.sz(12)).fontColor(this.palette.accent)
+        }
+        Text(this.testingGroupName === grp.name ? this.strings.testingDelay : this.strings.delayTestBtn)
           .fontSize(this.sz(12))
           .fontWeight(600)
           .fontColor(this.palette.accent)
@@ -639,6 +669,7 @@ export struct ProxiesView {
         this.handleTouch(`grp_test_${origIndex}`, ev);
       })
       .onClick(() => {
+        if (this.testingGroupName.length > 0) { return; }
         this.onSelectGroup(origIndex);
         this.onTestGroupDelay(grp.name);
       })
@@ -792,8 +823,9 @@ export struct ProxiesView {
         Blank()
 
         Row() {
-          if (this.testingNodeName === node.name) {
-            LoadingProgress().width(12).height(12).color(this.palette.accent)
+          if (this.testingGroupName === grp.name || this.testingNodeName === node.name) {
+            LoadingProgress().width(14).height(14).color(this.palette.accent)
+              .accessibilityText(this.strings.testingDelay)
           } else {
             Text(node.delay > 0 ? `${node.delay} ms` : '--')
               .fontSize(this.sz(11))
@@ -809,7 +841,8 @@ export struct ProxiesView {
         .backgroundColor(
           this.pressedKey === `node_delay_${grp.name}_${node.name}`
             ? this.palette.bgPressed
-            : this.getDelayBg(node.delay)
+            : (this.testingGroupName === grp.name || this.testingNodeName === node.name
+              ? this.palette.bgChipActive : this.getDelayBg(node.delay))
         )
         .flexShrink(0)
         .onTouch((ev: TouchEvent) => {
@@ -817,7 +850,7 @@ export struct ProxiesView {
           this.handleTouch(`node_delay_${grp.name}_${node.name}`, ev);
         })
         .onClick(() => {
-          this.onTestSingleDelay(node.name);
+          if (this.testingGroupName !== grp.name) { this.onTestSingleDelay(node.name); }
         })
       }
       .width('100%')

@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "कनेक्ट करा"
+    },
+    {
+      "name": "disconnect",
+      "value": "डिस्कनेक्ट करा"
+    },
+    {
+      "name": "connected",
+      "value": "जोडलेले"
+    },
+    {
+      "name": "disconnected",
+      "value": "डिस्कनेक्ट केले"
+    },
+    {
+      "name": "form_switch",
+      "value": "द्रुत स्विच"
+    },
+    {
+      "name": "form_strip",
+      "value": "कनेक्शन स्थिती"
+    },
+    {
+      "name": "form_panel",
+      "value": "प्रॉक्सी नियंत्रण"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Միացնել"
+    },
+    {
+      "name": "disconnect",
+      "value": "Անջատել"
+    },
+    {
+      "name": "connected",
+      "value": "Միացված է"
+    },
+    {
+      "name": "disconnected",
+      "value": "Անջատված է"
+    },
+    {
+      "name": "form_switch",
+      "value": "Արագ անջատիչ"
+    },
+    {
+      "name": "form_strip",
+      "value": "Միացման կարգավիճակը"
+    },
+    {
+      "name": "form_panel",
+      "value": "Վստահված անձի հսկողություն"
+    }
+  ]
+}

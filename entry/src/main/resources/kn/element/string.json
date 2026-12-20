@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "ಸಂಪರ್ಕಿಸಿ"
+    },
+    {
+      "name": "disconnect",
+      "value": "ಸಂಪರ್ಕ ಕಡಿತಗೊಳಿಸಿ"
+    },
+    {
+      "name": "connected",
+      "value": "ಸಂಪರ್ಕಗೊಂಡಿದೆ"
+    },
+    {
+      "name": "disconnected",
+      "value": "ಸಂಪರ್ಕ ಕಡಿತಗೊಂಡಿದೆ"
+    },
+    {
+      "name": "form_switch",
+      "value": "ತ್ವರಿತ ಸ್ವಿಚ್"
+    },
+    {
+      "name": "form_strip",
+      "value": "ಸಂಪರ್ಕ ಸ್ಥಿತಿ"
+    },
+    {
+      "name": "form_panel",
+      "value": "ಪ್ರಾಕ್ಸಿ ನಿಯಂತ್ರಣ"
+    }
+  ]
+}

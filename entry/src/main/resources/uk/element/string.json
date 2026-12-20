@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Підключитися"
+    },
+    {
+      "name": "disconnect",
+      "value": "Відключити"
+    },
+    {
+      "name": "connected",
+      "value": "Підключено"
+    },
+    {
+      "name": "disconnected",
+      "value": "Відключено"
+    },
+    {
+      "name": "form_switch",
+      "value": "Швидке перемикання"
+    },
+    {
+      "name": "form_strip",
+      "value": "Статус підключення"
+    },
+    {
+      "name": "form_panel",
+      "value": "Керування проксі"
+    }
+  ]
+}

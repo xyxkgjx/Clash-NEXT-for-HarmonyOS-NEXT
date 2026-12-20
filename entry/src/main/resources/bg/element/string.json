@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Свържете се"
+    },
+    {
+      "name": "disconnect",
+      "value": "Прекъснете връзката"
+    },
+    {
+      "name": "connected",
+      "value": "Свързан"
+    },
+    {
+      "name": "disconnected",
+      "value": "Прекъсната връзка"
+    },
+    {
+      "name": "form_switch",
+      "value": "Бързо превключване"
+    },
+    {
+      "name": "form_strip",
+      "value": "Състояние на връзката"
+    },
+    {
+      "name": "form_panel",
+      "value": "Прокси контрол"
+    }
+  ]
+}

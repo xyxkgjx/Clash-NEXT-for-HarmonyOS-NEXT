@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Conectați-vă"
+    },
+    {
+      "name": "disconnect",
+      "value": "Deconectați-vă"
+    },
+    {
+      "name": "connected",
+      "value": "Conectat"
+    },
+    {
+      "name": "disconnected",
+      "value": "Deconectat"
+    },
+    {
+      "name": "form_switch",
+      "value": "Comutare rapidă"
+    },
+    {
+      "name": "form_strip",
+      "value": "Starea conexiunii"
+    },
+    {
+      "name": "form_panel",
+      "value": "Control proxy"
+    }
+  ]
+}

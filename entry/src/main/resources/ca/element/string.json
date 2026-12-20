@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Connecta't"
+    },
+    {
+      "name": "disconnect",
+      "value": "Desconnecta"
+    },
+    {
+      "name": "connected",
+      "value": "Connectat"
+    },
+    {
+      "name": "disconnected",
+      "value": "Desconnectat"
+    },
+    {
+      "name": "form_switch",
+      "value": "Canvi ràpid"
+    },
+    {
+      "name": "form_strip",
+      "value": "Estat de connexió"
+    },
+    {
+      "name": "form_panel",
+      "value": "Control de proxy"
+    }
+  ]
+}

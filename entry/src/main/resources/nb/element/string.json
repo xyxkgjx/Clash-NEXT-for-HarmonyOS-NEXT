@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Koble til"
+    },
+    {
+      "name": "disconnect",
+      "value": "Koble fra"
+    },
+    {
+      "name": "connected",
+      "value": "Tilkoblet"
+    },
+    {
+      "name": "disconnected",
+      "value": "Koblet fra"
+    },
+    {
+      "name": "form_switch",
+      "value": "Rask bytte"
+    },
+    {
+      "name": "form_strip",
+      "value": "Tilkoblingsstatus"
+    },
+    {
+      "name": "form_panel",
+      "value": "Fullmaktskontroll"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "ភ្ជាប់"
+    },
+    {
+      "name": "disconnect",
+      "value": "ផ្តាច់"
+    },
+    {
+      "name": "connected",
+      "value": "បានភ្ជាប់"
+    },
+    {
+      "name": "disconnected",
+      "value": "បានផ្ដាច់"
+    },
+    {
+      "name": "form_switch",
+      "value": "កុងតាក់រហ័ស"
+    },
+    {
+      "name": "form_strip",
+      "value": "ស្ថានភាពការតភ្ជាប់"
+    },
+    {
+      "name": "form_panel",
+      "value": "ការគ្រប់គ្រងប្រូកស៊ី"
+    }
+  ]
+}

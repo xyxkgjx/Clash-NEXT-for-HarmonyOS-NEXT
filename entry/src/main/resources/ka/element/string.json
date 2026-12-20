@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "დაკავშირება"
+    },
+    {
+      "name": "disconnect",
+      "value": "გათიშვა"
+    },
+    {
+      "name": "connected",
+      "value": "დაკავშირებულია"
+    },
+    {
+      "name": "disconnected",
+      "value": "გათიშულია"
+    },
+    {
+      "name": "form_switch",
+      "value": "სწრაფი გადართვა"
+    },
+    {
+      "name": "form_strip",
+      "value": "კავშირის სტატუსი"
+    },
+    {
+      "name": "form_panel",
+      "value": "პროქსის კონტროლი"
+    }
+  ]
+}

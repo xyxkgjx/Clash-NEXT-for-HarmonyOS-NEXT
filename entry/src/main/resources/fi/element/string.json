@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Yhdistä"
+    },
+    {
+      "name": "disconnect",
+      "value": "Katkaise yhteys"
+    },
+    {
+      "name": "connected",
+      "value": "Yhdistetty"
+    },
+    {
+      "name": "disconnected",
+      "value": "Yhteys katkaistu"
+    },
+    {
+      "name": "form_switch",
+      "value": "Pikakytkin"
+    },
+    {
+      "name": "form_strip",
+      "value": "Yhteyden tila"
+    },
+    {
+      "name": "form_panel",
+      "value": "Välityspalvelimen ohjaus"
+    }
+  ]
+}

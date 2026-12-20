@@ -21,6 +21,8 @@ export struct SlidingSelection {
   @State private span: number = 0;
   @State private drag: number = -1;
   private grabOffset: number = 0;
+  private pointerDown: boolean = false;
+  private mouseDown: boolean = false;
 
   private pitch(): number {
     return this.vertical ? this.itemHeight + this.gap : (this.span + this.gap) / this.count;
@@ -31,7 +33,9 @@ export struct SlidingSelection {
   }
 
   private move(event: GestureEvent, start: boolean): void {
+    if (event.sourceTool === SourceTool.TOUCHPAD) { return; }
     const finger = event.fingerList[0];
+    if ((!this.pointerDown && !this.mouseDown) || (!start && this.drag < 0)) { return; }
     if (!finger || (!this.vertical && this.span <= 0)) { return; }
     const point = this.vertical ? finger.localY : finger.localX;
     const pitch = this.pitch();
@@ -39,7 +43,8 @@ export struct SlidingSelection {
       const down = point - (this.vertical ? event.offsetY : event.offsetX);
       const distance = down - (this.selected * pitch + (pitch - this.gap) / 2);
       // Preserve the grip when dragging the active pill from either edge.
-      this.grabOffset = Math.abs(distance) <= pitch / 2 ? distance : 0;
+      if (Math.abs(distance) > (pitch - this.gap) / 2) { return; }
+      this.grabOffset = distance;
     }
     const next = selectionPosition(point, pitch, this.gap, this.grabOffset, this.count);
     if (Math.round(next) !== Math.round(this.drag)) { this.onPreview(Math.round(next)); }
@@ -72,6 +77,14 @@ export struct SlidingSelection {
     .width('100%')
     .height(this.vertical ? this.count * (this.itemHeight + this.gap) - this.gap : this.itemHeight)
     .onAreaChange((_: Area, area: Area) => { this.span = Number(area.width); })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) { this.pointerDown = true; }
+      if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) { this.pointerDown = false; }
+    })
+    .onMouse((ev: MouseEvent) => {
+      if (ev.action === MouseAction.Press) { this.mouseDown = ev.button === MouseButton.Left; }
+      if (ev.action === MouseAction.Release) { this.mouseDown = false; }
+    })
     .priorityGesture(PanGesture({ direction: this.vertical ? PanDirection.Vertical : PanDirection.Horizontal, distance: 3 })
       .onActionStart((event: GestureEvent) => this.move(event, true))
       .onActionUpdate((event: GestureEvent) => this.move(event, false))

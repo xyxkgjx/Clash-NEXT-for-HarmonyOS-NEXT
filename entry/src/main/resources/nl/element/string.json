@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Verbinden"
+    },
+    {
+      "name": "disconnect",
+      "value": "Verbreek de verbinding"
+    },
+    {
+      "name": "connected",
+      "value": "Verbonden"
+    },
+    {
+      "name": "disconnected",
+      "value": "Verbinding verbroken"
+    },
+    {
+      "name": "form_switch",
+      "value": "Snelle schakelaar"
+    },
+    {
+      "name": "form_strip",
+      "value": "Verbindingsstatus"
+    },
+    {
+      "name": "form_panel",
+      "value": "Proxy-controle"
+    }
+  ]
+}

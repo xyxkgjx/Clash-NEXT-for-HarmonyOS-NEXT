@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Ühendage"
+    },
+    {
+      "name": "disconnect",
+      "value": "Katkesta ühendus"
+    },
+    {
+      "name": "connected",
+      "value": "Ühendatud"
+    },
+    {
+      "name": "disconnected",
+      "value": "Ühendus katkestatud"
+    },
+    {
+      "name": "form_switch",
+      "value": "Kiire lüliti"
+    },
+    {
+      "name": "form_strip",
+      "value": "Ühenduse olek"
+    },
+    {
+      "name": "form_panel",
+      "value": "Puhverserveri juhtimine"
+    }
+  ]
+}

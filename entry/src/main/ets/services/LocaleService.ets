@@ -247,9 +247,10 @@ function pick(raw: Record<string, string>, fallback: string, key: string): strin
 
 export class LocaleService {
   private bundles: Record<string, Record<string, string>> = {};
+  private extras: Record<string, Record<string, string>> = {};
   private loaded: boolean = false;
 
-  init(context: common.UIAbilityContext): void {
+  init(context: common.Context): void {
     if (this.loaded) {
       return;
     }
@@ -259,6 +260,8 @@ export class LocaleService {
       const text = decoder.decodeToString(bytes);
       const parsed = JSON.parse(text) as Record<string, Record<string, string>>;
       this.bundles = parsed;
+      const extra = context.resourceManager.getRawFileContentSync('extra_strings.json');
+      this.extras = JSON.parse(util.TextDecoder.create('utf-8').decodeToString(extra)) as Record<string, Record<string, string>>;
       this.loaded = true;
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'Failed to load i18n_strings.json: %{public}s', JSON.stringify(err));
@@ -282,6 +285,7 @@ export class LocaleService {
     }
 
     return {
+      extra: this.extras[resolvedLocale] ?? this.extras['en'] ?? {},
       appName: pick(raw, fb.appName, 'appName'),
       navDashboard: pick(raw, fb.navDashboard, 'navDashboard'),
       navProxies: pick(raw, fb.navProxies, 'navProxies'),

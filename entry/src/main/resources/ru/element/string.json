@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Подключиться"
+    },
+    {
+      "name": "disconnect",
+      "value": "Отключить"
+    },
+    {
+      "name": "connected",
+      "value": "Подключено"
+    },
+    {
+      "name": "disconnected",
+      "value": "Отключено"
+    },
+    {
+      "name": "form_switch",
+      "value": "Быстрый переключатель"
+    },
+    {
+      "name": "form_strip",
+      "value": "Статус подключения"
+    },
+    {
+      "name": "form_panel",
+      "value": "Прокси-управление"
+    }
+  ]
+}

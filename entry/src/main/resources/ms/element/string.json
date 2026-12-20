@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Sambung"
+    },
+    {
+      "name": "disconnect",
+      "value": "Putuskan sambungan"
+    },
+    {
+      "name": "connected",
+      "value": "Bersambung"
+    },
+    {
+      "name": "disconnected",
+      "value": "Terputus sambungan"
+    },
+    {
+      "name": "form_switch",
+      "value": "Suis cepat"
+    },
+    {
+      "name": "form_strip",
+      "value": "Status sambungan"
+    },
+    {
+      "name": "form_panel",
+      "value": "Kawalan proksi"
+    }
+  ]
+}

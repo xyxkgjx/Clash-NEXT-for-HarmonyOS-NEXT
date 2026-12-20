@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Pripojte sa"
+    },
+    {
+      "name": "disconnect",
+      "value": "Odpojiť"
+    },
+    {
+      "name": "connected",
+      "value": "Pripojené"
+    },
+    {
+      "name": "disconnected",
+      "value": "Odpojené"
+    },
+    {
+      "name": "form_switch",
+      "value": "Rýchly prepínač"
+    },
+    {
+      "name": "form_strip",
+      "value": "Stav pripojenia"
+    },
+    {
+      "name": "form_panel",
+      "value": "Kontrola proxy"
+    }
+  ]
+}

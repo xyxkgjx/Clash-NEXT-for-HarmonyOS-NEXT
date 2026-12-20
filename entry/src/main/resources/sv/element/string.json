@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Anslut"
+    },
+    {
+      "name": "disconnect",
+      "value": "Koppla från"
+    },
+    {
+      "name": "connected",
+      "value": "Ansluten"
+    },
+    {
+      "name": "disconnected",
+      "value": "Frånkopplad"
+    },
+    {
+      "name": "form_switch",
+      "value": "Snabbväxling"
+    },
+    {
+      "name": "form_strip",
+      "value": "Anslutningsstatus"
+    },
+    {
+      "name": "form_panel",
+      "value": "Proxykontroll"
+    }
+  ]
+}

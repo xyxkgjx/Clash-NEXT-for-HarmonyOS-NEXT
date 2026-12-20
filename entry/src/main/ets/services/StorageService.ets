@@ -1,3 +1,4 @@
+import { formBindingData, formProvider } from '@kit.FormKit';
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -38,6 +39,7 @@ interface SerializedPreferences {
   railCollapsed?: boolean;
   logsPaused?: boolean;
   noticeTitle?: string;
+  receiveBeta?: boolean;
   autoCheckUpdate?: boolean;
 }
 
@@ -332,6 +334,7 @@ export class StorageService {
       if (p.noticeTitle !== undefined && p.noticeTitle.length > 0) {
         out.noticeTitle = p.noticeTitle;
       }
+      out.receiveBeta = p.receiveBeta === true;
       if (p.autoCheckUpdate !== undefined) {
         out.autoCheckUpdate = p.autoCheckUpdate === true;
       }
@@ -358,6 +361,7 @@ export class StorageService {
       railCollapsed: pref.railCollapsed,
       logsPaused: pref.logsPaused,
       noticeTitle: pref.noticeTitle,
+      receiveBeta: pref.receiveBeta,
       autoCheckUpdate: pref.autoCheckUpdate
     };
     this.writeTextFile(`${this.filesDir}/config/preferences.json`, JSON.stringify(data));
@@ -620,6 +624,7 @@ export class StorageService {
 
   saveProfiles(profiles: ProfileItem[]): void {
     this.writeTextFile(`${this.filesDir}/config/profiles.json`, JSON.stringify(profiles));
+    this.refreshForms();
   }
 
   getActiveProfile(profiles: ProfileItem[]): ProfileItem | null {
@@ -687,8 +692,61 @@ export class StorageService {
     }
   }
 
+  // Bump only the corresponding document revision when its content changes.
+  private readonly agreementRevision: string = 'notice-1/terms-1';
+
+  hasAgreement(): boolean {
+    return this.readTextFile(`${this.filesDir}/config/agreement.txt`) === this.agreementRevision;
+  }
+
+  acceptAgreement(): boolean {
+    this.writeTextFile(`${this.filesDir}/config/agreement.txt`, this.agreementRevision);
+    return this.hasAgreement();
+  }
+
+  private formIds(name: string = 'forms'): string[] {
+    try { return JSON.parse(this.readTextFile(`${this.filesDir}/config/${name}.json`)) as string[]; }
+    catch (err) { return []; }
+  }
+
+  trackForm(id: string, add: boolean, name?: string): void {
+    if (!id) { return; }
+    const ids = this.formIds().filter((item: string) => item !== id);
+    if (add) { ids.push(id); }
+    this.replaceJson('forms', ids);
+    if (name !== undefined || !add) {
+      const compact = this.formIds('compact_forms').filter((item: string) => item !== id);
+      if (add && name !== 'Panel') { compact.push(id); }
+      this.replaceJson('compact_forms', compact);
+    }
+  }
+
+  formData(id: string, state: RuntimeVpnState = this.loadVpnState()): formBindingData.FormBindingData {
+    // Keep profile names out of the lock-screen and narrow cards.
+    if (this.formIds('compact_forms').includes(id)) {
+      return formBindingData.createFormBindingData({ online: state.running });
+    }
+    const profiles = this.loadProfiles();
+    const active = state.running ? profiles.find((p: ProfileItem) => p.id === state.activeProfileId) :
+      this.getActiveProfile(profiles);
+    const name = active?.name ?? (state.running ? state.activeProfileName : '');
+    return formBindingData.createFormBindingData({ online: state.running, profile: name });
+  }
+
+  refreshForms(): void {
+    const state = this.loadVpnState();
+    this.formIds().forEach((id: string) => {
+      formProvider.updateForm(id, this.formData(id, state)).catch(() => {});
+    });
+  }
+
   saveVpnState(state: RuntimeVpnState): void {
+    const prev = this.loadVpnState();
     this.writeTextFile(`${this.filesDir}/config/vpn_state.json`, JSON.stringify(state));
+    if (prev.running !== state.running || prev.activeProfileId !== state.activeProfileId ||
+        prev.activeProfileName !== state.activeProfileName) {
+      this.refreshForms();
+    }
   }
 }
 

@@ -3,6 +3,30 @@
     {
       "name": "start_window_background",
       "value": "#F4F6FA"
+    },
+    {
+      "name": "widget_start",
+      "value": "#F6FBFF"
+    },
+    {
+      "name": "widget_end",
+      "value": "#BCDFFF"
+    },
+    {
+      "name": "widget_text",
+      "value": "#13356A"
+    },
+    {
+      "name": "widget_secondary",
+      "value": "#405C81"
+    },
+    {
+      "name": "widget_connect",
+      "value": "#2464DF"
+    },
+    {
+      "name": "widget_disconnect",
+      "value": "#C9374C"
     }
   ]
 }

@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Қосылу"
+    },
+    {
+      "name": "disconnect",
+      "value": "Ажырату"
+    },
+    {
+      "name": "connected",
+      "value": "Қосылды"
+    },
+    {
+      "name": "disconnected",
+      "value": "Ажыратылған"
+    },
+    {
+      "name": "form_switch",
+      "value": "Жылдам ауысу"
+    },
+    {
+      "name": "form_strip",
+      "value": "Қосылым күйі"
+    },
+    {
+      "name": "form_panel",
+      "value": "Проксиді басқару"
+    }
+  ]
+}

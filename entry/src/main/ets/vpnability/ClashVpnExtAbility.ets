@@ -14,6 +14,7 @@ import {
   RuntimeVpnState
 } from '../model/Types';
 import { ensureGeoAssets, getClashHomeDir } from '../services/GeoAssetService';
+import { localeService, resolveLocaleCode } from '../services/LocaleService';
 import { notificationService, VPN_NOTIFICATION_ID } from '../services/NotificationService';
 import { storageService } from '../services/StorageService';
 
@@ -90,6 +91,8 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
   private lastNetCheck: number = 0;
   private noticeTimer: number = -1;
   private noticeTickInFlight: boolean = false;
+  private noticeLocale: string = '';
+  private disconnectLabel: string = '';
   private lastNoticeTitle: string = '';
   private lastNoticeText: string = '';
 
@@ -335,7 +338,14 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
         this.lastNoticeText = '';
         return;
       }
-      const title = prefs.noticeTitle.length > 0 ? prefs.noticeTitle : 'Clash NEXT 已连接';
+      const lang = resolveLocaleCode(prefs.languageMode, this.context.config.language ?? 'zh-Hans');
+      if (lang !== this.noticeLocale) {
+        localeService.init(this.context);
+        this.disconnectLabel = localeService.getStrings(lang).extra['disconnect'];
+        this.noticeLocale = lang;
+        force = true;
+      }
+      const title = prefs.noticeTitle || 'Clash NEXT';
       let text = this.activeProfileName.length > 0 ? this.activeProfileName : 'VPN';
       if (prefs.showTrafficInNotice) {
         try {
@@ -350,9 +360,9 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
       const missingNotice = activeState.queried && !activeState.keepAlive;
       const contentChanged = title !== this.lastNoticeTitle || text !== this.lastNoticeText;
       if (force || missingNotice || contentChanged) {
-        const published = await notificationService.publishVpnNotice(title, text, this.agentObj ?? undefined);
+        const published = await notificationService.publishVpnNotice(title, text, this.agentObj ?? undefined, true, this.disconnectLabel);
         if (this.isTearingDown || !storageService.loadPreferences().showTrafficInNotice) {
-          await notificationService.cancelAll();
+          await notificationService.cancel(VPN_NOTIFICATION_ID);
           return;
         }
         if (published) {
@@ -564,7 +574,7 @@ export default class ClashVpnExtAbility extends VpnExtensionAbility {
     clearTimeout(this.networkTimer);
     this.recordTraffic();
     this.stopNoticeLoop();
-    notificationService.cancelAll().catch(() => {});
+    notificationService.cancel(VPN_NOTIFICATION_ID).catch(() => {});
 
     try {
       clashNative.stopCore();

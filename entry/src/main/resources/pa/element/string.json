@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "ਜੁੜੋ"
+    },
+    {
+      "name": "disconnect",
+      "value": "ਡਿਸਕਨੈਕਟ ਕਰੋ"
+    },
+    {
+      "name": "connected",
+      "value": "ਜੁੜਿਆ"
+    },
+    {
+      "name": "disconnected",
+      "value": "ਡਿਸਕਨੈਕਟ ਕੀਤਾ"
+    },
+    {
+      "name": "form_switch",
+      "value": "ਤੇਜ਼ ਸਵਿੱਚ"
+    },
+    {
+      "name": "form_strip",
+      "value": "ਕਨੈਕਸ਼ਨ ਸਥਿਤੀ"
+    },
+    {
+      "name": "form_panel",
+      "value": "ਪ੍ਰੌਕਸੀ ਨਿਯੰਤਰਣ"
+    }
+  ]
+}

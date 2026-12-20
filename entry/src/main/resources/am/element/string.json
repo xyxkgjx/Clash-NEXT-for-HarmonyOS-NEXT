@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "ተገናኝ"
+    },
+    {
+      "name": "disconnect",
+      "value": "ግንኙነት አቋርጥ"
+    },
+    {
+      "name": "connected",
+      "value": "ተገናኝቷል።"
+    },
+    {
+      "name": "disconnected",
+      "value": "ግንኙነቱ ተቋርጧል"
+    },
+    {
+      "name": "form_switch",
+      "value": "ፈጣን መቀየሪያ"
+    },
+    {
+      "name": "form_strip",
+      "value": "የግንኙነት ሁኔታ"
+    },
+    {
+      "name": "form_panel",
+      "value": "የተኪ ቁጥጥር"
+    }
+  ]
+}

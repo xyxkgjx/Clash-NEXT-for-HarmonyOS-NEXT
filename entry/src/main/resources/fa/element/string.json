@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "اتصال"
+    },
+    {
+      "name": "disconnect",
+      "value": "قطع کن"
+    },
+    {
+      "name": "connected",
+      "value": "متصل شد"
+    },
+    {
+      "name": "disconnected",
+      "value": "قطع شده است"
+    },
+    {
+      "name": "form_switch",
+      "value": "سوئیچ سریع"
+    },
+    {
+      "name": "form_strip",
+      "value": "وضعیت اتصال"
+    },
+    {
+      "name": "form_panel",
+      "value": "کنترل پروکسی"
+    }
+  ]
+}

@@ -113,7 +113,7 @@ struct Index {
   @State private activeGroupIndex: number = 0;
   @State private proxyProviders: ProxyProviderItem[] = [];
   @State private ruleProviders: RuleProviderItem[] = [];
-  @State private isTestingDelay: boolean = false;
+  @State private testingGroupName: string = '';
   @State private testingNodeName: string = '';
   @State private updatingProviderName: string = '';
 
@@ -145,6 +145,22 @@ struct Index {
   private consecutiveStatsFails: number = 0;
   private lastAutoRecoverAt: number = 0;
 
+  @State private agreed: boolean = false;
+  @State private viewingAgreement: boolean = false;
+  @StorageProp('proxyCommandSeq') @Watch('consumeControl') commandSeq: number = 0;
+
+  private consumeControl(): void {
+    if (!this.agreed || !this.isCoreReady || this.isBusy) { return; }
+    const action = AppStorage.get<string>('proxyCommand') ?? '';
+    if (!action) { return; }
+    AppStorage.setOrCreate<string>('proxyCommand', '');
+    const running = storageService.loadVpnState().running;
+    if ((action === 'start') !== running) {
+      this.isRunning = running;
+      this.handleToggleVpn();
+    }
+  }
+
   aboutToAppear(): void {
     const context = this.getHostContext();
     storageService.init(context);
@@ -166,7 +182,13 @@ struct Index {
     this.syncLocale();
     this.initHistoryArrays();
 
-    ensureGeoAssets(context).then(() => {
+    this.agreed = storageService.hasAgreement();
+    if (this.agreed) { this.startSession(); }
+  }
+
+  private startSession(): void {
+    const context = this.getHostContext();
+    ensureGeoAssets(context).then(async () => {
       this.geoStatuses = getGeoAssetStatuses(context);
       try {
         clashNative.initCore(getClashHomeDir(context), APP_VERSION_NAME);
@@ -174,8 +196,9 @@ struct Index {
       } catch (e) {
         hilog.warn(DOMAIN, TAG, 'initCore warning: %{public}s', JSON.stringify(e));
       }
-      this.syncRuntimeState();
+      await this.syncRuntimeState();
       this.isCoreReady = true;
+      this.consumeControl();
       this.consumePendingDeepLink();
     });
 
@@ -240,6 +263,7 @@ struct Index {
   }
 
   onForegroundChanged(): void {
+    if (!this.agreed) { return; }
     if (this.isForeground) {
       this.syncRuntimeState();
       this.startPolling();
@@ -308,7 +332,11 @@ struct Index {
       palette.bgChipActive = surfaceTint(dark ? '234C82' : 'BCD9FF', amount * 0.5);
       palette.border = dark ? '#38C7DDF9' : '#BAFFFFFF';
     } else {
-      palette.bgCard = dark ? '#161F2F' : '#FFFFFF';
+      if (!this.prefs.colorfulBackground) {
+        palette.bgPage = dark ? '#080C13' : '#E7EBF2';
+        palette.border = dark ? '#364358' : '#CED6E3';
+      }
+      palette.bgCard = dark ? '#1B2536' : '#FFFFFF';
       palette.bgFloating = palette.bgCard;
       palette.bgRail = dark ? '#121B2A' : '#F9FBFF';
       palette.bgElevated = dark ? '#202D42' : '#F1F5FA';
@@ -346,6 +374,11 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (!this.agreed) { return true; }
+    if (this.viewingAgreement) {
+      this.viewingAgreement = false;
+      return true;
+    }
     if (this.sharedMenu.key.length > 0) {
       this.closeMenu();
       return true;
@@ -363,6 +396,7 @@ struct Index {
       return true;
     }
     if (this.activeTab === 'settings' && this.settingsSubPage.length > 0) {
+      this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
       if (this.settingsSubPage === 'access_control') {
         this.settingsSubPage = 'network';
       } else if (this.settingsSubPage === 'language') {
@@ -370,6 +404,7 @@ struct Index {
       } else {
         this.settingsSubPage = '';
       }
+      });
       return true;
     }
     if (this.activeTab !== 'dashboard') {
@@ -723,6 +758,10 @@ struct Index {
         this.ledger = storageService.traffic();
         this.consecutiveStatsFails = 0;
         this.isRunning = false;
+        if (this.prefs.showTrafficInNotice) {
+          await notificationService.publishVpnNotice('Clash NEXT', this.strings.statusStopped, undefined, false,
+            this.strings.extra['connect']);
+        }
         this.groups = [];
         this.nodeMap = {};
         this.connections = [];
@@ -907,15 +946,15 @@ struct Index {
   }
 
   private async handleTestGroupDelay(groupName: string): Promise<void> {
-    if (!this.isRunning || this.isTestingDelay) {
+    if (!this.isRunning || this.testingGroupName.length > 0) {
       return;
     }
-    this.isTestingDelay = true;
+    this.testingGroupName = groupName;
     try {
       await clashApiService.testGroupDelay(groupName, this.prefs.testUrl, 5000);
       await this.refreshProxiesAndProviders();
     } finally {
-      this.isTestingDelay = false;
+      this.testingGroupName = '';
     }
   }
 
@@ -994,13 +1033,12 @@ struct Index {
     if (this.isBusy) { return false; }
     if (!this.isRunning) { return true; }
     this.isBusy = true;
-    const english = this.resolvedLocale.startsWith('en');
     const profile = this.profiles.find((item: ProfileItem) => item.id === id);
     this.applyingTarget = profile?.name || '';
     this.applyingSeconds = 0;
-    this.applyingTitle = action === 'switch' ? (english ? 'Switching profile…' : '正在切换配置…') :
-      (action === 'lan' ? (english ? 'Updating LAN sharing…' : '正在更新局域网共享…') :
-        (english ? 'Applying profile…' : '正在应用配置…'));
+    this.applyingTitle = action === 'switch' ? (this.strings.extra['switching']) :
+      (action === 'lan' ? (this.strings.extra['sharingProgress']) :
+        (this.strings.extra['applying']));
     const started = Date.now();
     try {
       const state = storageService.loadVpnState();
@@ -1026,7 +1064,7 @@ struct Index {
       this.applyingTarget = '';
       this.isBusy = false;
     }
-    showToast(this.getUIContext(), this.resolvedLocale.startsWith('en') ? 'Could not apply configuration' : '配置应用失败，请检查配置或重启代理');
+    showToast(this.getUIContext(), this.strings.extra['applyError']);
     return false;
   }
 
@@ -1045,8 +1083,7 @@ struct Index {
   private async handleActivateProfile(id: string): Promise<void> {
     if (this.isBusy || this.getActiveProfile()?.id === id) { return; }
     if (this.updatingProfileIds.length > 0) {
-      showToast(this.getUIContext(), this.resolvedLocale.startsWith('en') ?
-        'Wait for the profile update to finish' : '配置正在更新，请稍后再切换');
+      showToast(this.getUIContext(), this.strings.extra['wait']);
       return;
     }
     if (!(await this.applyLive(id, 'switch'))) { return; }
@@ -1234,7 +1271,7 @@ struct Index {
 
   private handleDeleteProfile(id: string): void {
     if (this.isBusy || (this.isRunning && this.getActiveProfile()?.id === id)) {
-      showToast(this.getUIContext(), this.resolvedLocale.startsWith('en') ? 'Switch profiles or stop the proxy first' : '请先切换配置或停止代理');
+      showToast(this.getUIContext(), this.strings.extra['stopFirst']);
       return;
     }
     const next: ProfileItem[] = [];
@@ -1386,12 +1423,13 @@ struct Index {
     this.isCheckingUpdate = true;
     try {
       const localProxy = await this.resolveLocalUpdateProxy();
-      const res = await updateService.checkForUpdates(localProxy);
+      const beta = this.prefs.receiveBeta;
+      const res = await updateService.checkForUpdates(localProxy, beta);
+      if (beta !== this.prefs.receiveBeta) { return; }
       if (!res.success) {
         if (!silent) {
-          const msg = res.errorMessage.length > 0
-            ? `${this.strings.updateCheckFailed} (${res.errorMessage})`
-            : this.strings.updateCheckFailed;
+          const code = res.errorMessage.match(/HTTP [0-9]{3}/);
+          const msg = code ? this.strings.updateCheckFailed + ' (' + code[0] + ')' : this.strings.updateCheckFailed;
           showToast(this.getUIContext(), msg);
         }
         return;
@@ -1911,6 +1949,8 @@ struct Index {
             activeProfile: this.getActiveProfile(),
             primaryGroup: this.getPrimaryGroup(),
             primaryNodeDelay: this.getPrimaryNodeDelay(),
+            testingPrimaryDelay: (this.testingGroupName.length > 0 && this.testingGroupName === this.getPrimaryGroup()?.name) ||
+              (this.testingNodeName.length > 0 && this.testingNodeName === this.getPrimaryGroup()?.now),
             downHistory: this.downHistory,
             upHistory: this.upHistory,
             historyTick: this.historyTick,
@@ -1964,7 +2004,14 @@ struct Index {
             ruleProviders: this.ruleProviders,
             activeGroupIndex: this.activeGroupIndex,
             sortMode: this.prefs.proxySort,
-            isTesting: this.isTestingDelay,
+            listLayout: this.prefs.proxyColumns === 1,
+            onChangeLayout: (list: boolean) => {
+              const next = this.prefs.clone();
+              next.proxyColumns = list ? 1 : 0;
+              this.prefs = next;
+              storageService.savePreferences(next);
+            },
+            testingGroupName: this.testingGroupName,
             testingNodeName: this.testingNodeName,
             updatingProviderName: this.updatingProviderName,
             isWideScreen: this.isWideScreen(),
@@ -1986,6 +2033,7 @@ struct Index {
             onChangeSortMode: (mode: ProxySortMode) => {
               const next = this.prefs.clone();
               next.proxySort = mode;
+              if (next.receiveBeta !== this.prefs.receiveBeta) { this.latestVersionFound = ''; }
               const changedNotice = next.showTrafficInNotice !== this.prefs.showTrafficInNotice;
               this.prefs = next;
               storageService.savePreferences(next);
@@ -2067,6 +2115,7 @@ struct Index {
               this.logsPaused = !this.logsPaused;
               const next = this.prefs.clone();
               next.logsPaused = this.logsPaused;
+              if (next.receiveBeta !== this.prefs.receiveBeta) { this.latestVersionFound = ''; }
               const changedNotice = next.showTrafficInNotice !== this.prefs.showTrafficInNotice;
               this.prefs = next;
               storageService.savePreferences(next);
@@ -2101,6 +2150,7 @@ struct Index {
           .transition(this.tabTransitionEffect())
         } else {
           SettingsView({
+            onViewAgreement: () => { this.viewingAgreement = true; },
             isBusy: this.isBusy,
             subPage: $settingsSubPage,
             isRunning: this.isRunning,
@@ -2117,6 +2167,7 @@ struct Index {
             palette: this.palette,
             strings: this.strings,
             onUpdatePrefs: (next: AppPreferences) => {
+              if (next.receiveBeta !== this.prefs.receiveBeta) { this.latestVersionFound = ''; }
               const changedNotice = next.showTrafficInNotice !== this.prefs.showTrafficInNotice;
               this.prefs = next;
               storageService.savePreferences(next);
@@ -2154,6 +2205,24 @@ struct Index {
                   showToast(this.getUIContext(), `${this.strings.importedGeoToast}${fileName}`);
                 }
               });
+            },
+            onRestoring: (active: boolean) => {
+              this.isBusy = active;
+              this.applyingTitle = active ? this.strings.extra['applying'] : '';
+            },
+            onRestored: () => {
+              storageService.refreshForms();
+              this.latestVersionFound = '';
+              this.prefs = storageService.loadPreferences();
+              this.netSettings = storageService.loadNetworkSettings();
+              this.overrideSettings = storageService.loadOverrideSettings();
+              this.metaSettings = storageService.loadMetaSettings();
+              this.profiles = storageService.loadProfiles();
+              this.logsPaused = this.prefs.logsPaused;
+              this.currentMode = this.prefs.selectedMode;
+              this.syncTheme();
+              this.syncLocale();
+              if (!this.prefs.showTrafficInNotice) { vpnBackgroundTask.clearNotifications(); }
             },
             onCheckUpdate: () => {
               this.handleCheckUpdate(false);
@@ -2264,7 +2333,7 @@ struct Index {
       .constraintSize({ maxWidth: 400, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.isDark ? '#CE161E2B' : '#D4FFFFFF')
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -2376,6 +2445,7 @@ struct Index {
 
         Row({ space: 10 }) {
           Button(this.strings.updateLater)
+            .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(14) })
             .layoutWeight(1)
             .height(42)
             .fontSize(this.sz(14))
@@ -2396,6 +2466,7 @@ struct Index {
             })
 
           Button(this.strings.updateGoDownload)
+            .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(14) })
             .layoutWeight(1)
             .height(42)
             .fontSize(this.sz(14))
@@ -2426,7 +2497,7 @@ struct Index {
       .constraintSize({ maxWidth: 480, maxHeight: '88%' })
       .padding(this.isCompactHeight() ? 14 : 20)
       .borderRadius(20)
-      .backgroundColor(this.palette.isDark ? '#CE161E2B' : '#D4FFFFFF')
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -2445,13 +2516,12 @@ struct Index {
           Text(this.applyingTarget).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontSize(this.sz(13)).fontColor(this.palette.textSecondary)
           if (this.applyingSeconds >= 3) {
-            Text(this.resolvedLocale.startsWith('en') ? `Waiting for core · ${this.applyingSeconds}s` :
-              `等待内核确认 · ${this.applyingSeconds} 秒`)
+            Text(this.strings.extra['waiting'] + ' · ' + this.applyingSeconds + ' s')
               .fontSize(this.sz(12)).fontColor(this.palette.textMuted)
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('84%').constraintSize({ maxWidth: 326 }).padding(21).borderRadius(22)
-      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#E81B283D' : '#E6FFFFFF') : this.palette.bgCard)
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.isDark ? '#50FFFFFF' : '#F0FFFFFF' })
 
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Block)
@@ -2476,8 +2546,53 @@ struct Index {
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.None)
   }
 
+  @Builder
+  buildAgreement(review: boolean) {
+    Stack() {
+      Column().width('100%').height('100%')
+        .backgroundColor(review ? '#55203350' : this.palette.bgPage)
+        .hitTestBehavior(HitTestMode.Block)
+      Scroll() {
+        Column({ space: 18 }) {
+          Image($r('app.media.launch_rounded')).width(62).height(62)
+          Text(this.strings.extra['terms'])
+            .fontSize(21).fontWeight(700).fontColor(this.palette.textPrimary)
+          Text(this.strings.extra['terms1'] + '\n\n' + this.strings.extra['terms2'] + '\n\n' + this.strings.extra['terms3'])
+            .fontSize(15).lineHeight(24).fontColor(this.palette.textSecondary)
+          if (review) {
+            Button(this.strings.confirm).width('100%').backgroundColor(this.palette.accent)
+              .onClick(() => { this.viewingAgreement = false; })
+          } else {
+            Row({ space: 12 }) {
+              Button(this.strings.extra['exit'])
+                .layoutWeight(1).backgroundColor(this.palette.bgInput).fontColor(this.palette.textPrimary)
+                .onClick(() => { this.getHostContext().terminateSelf(); })
+              Button(this.strings.extra['accept'])
+                .layoutWeight(1).backgroundColor(this.palette.accent)
+                .onClick(() => {
+                  if (storageService.acceptAgreement()) { this.agreed = true; this.startSession(); }
+                })
+            }.width('100%')
+          }
+        }.width('92%').constraintSize({ maxWidth: 500 }).padding(24).borderRadius(24)
+        .attributeModifier(new GlassSurface(this.palette, 'menu', review ? this.palette.bgFloating :
+          (this.palette.isDark ? '#19263A' : '#FFFFFF')))
+        .margin({ top: 42, bottom: 36 })
+      }.width('100%').constraintSize({ maxHeight: '100%' })
+    }.width('100%').height('100%')
+    .onMouse((ev: MouseEvent) => {
+      if (review && ev.button === MouseButton.Back && ev.action === MouseAction.Press) {
+        ev.stopPropagation();
+        this.viewingAgreement = false;
+      }
+    })
+  }
+
   build() {
     Stack() {
+      if (!this.agreed) {
+        this.buildAgreement(false)
+      } else {
       if (this.prefs.colorfulBackground) {
         this.buildGlassBackdrop()
       } else {
@@ -2502,6 +2617,12 @@ struct Index {
       }
       .width('100%')
       .height('100%')
+      .onMouse((ev: MouseEvent) => {
+        if (ev.button === MouseButton.Back && ev.action === MouseAction.Press) {
+          ev.stopPropagation();
+          this.onBackPress();
+        }
+      })
       .onAreaChange((_oldVal: Area, newVal: Area) => {
         const w = Number(newVal.width);
         const h = Number(newVal.height);
@@ -2522,6 +2643,10 @@ struct Index {
       }
       if (this.applyingTitle.length > 0) {
         this.buildApplyProgress()
+      }
+      if (this.viewingAgreement) {
+        this.buildAgreement(true)
+      }
       }
     }
     .width('100%')

@@ -19,6 +19,34 @@
     {
       "name": "VpnExtAbility_label",
       "value": "Clash NEXT VPN"
+    },
+    {
+      "name": "connect",
+      "value": "连接代理"
+    },
+    {
+      "name": "disconnect",
+      "value": "断开代理"
+    },
+    {
+      "name": "connected",
+      "value": "已连接"
+    },
+    {
+      "name": "disconnected",
+      "value": "未连接"
+    },
+    {
+      "name": "form_switch",
+      "value": "快捷开关"
+    },
+    {
+      "name": "form_strip",
+      "value": "连接状态"
+    },
+    {
+      "name": "form_panel",
+      "value": "代理控制"
     }
   ]
 }

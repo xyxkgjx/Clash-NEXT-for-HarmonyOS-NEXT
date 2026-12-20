@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "جڑیں۔"
+    },
+    {
+      "name": "disconnect",
+      "value": "منقطع کرنا"
+    },
+    {
+      "name": "connected",
+      "value": "جڑا ہوا"
+    },
+    {
+      "name": "disconnected",
+      "value": "منقطع"
+    },
+    {
+      "name": "form_switch",
+      "value": "فوری سوئچ"
+    },
+    {
+      "name": "form_strip",
+      "value": "کنکشن کی حیثیت"
+    },
+    {
+      "name": "form_panel",
+      "value": "پراکسی کنٹرول"
+    }
+  ]
+}

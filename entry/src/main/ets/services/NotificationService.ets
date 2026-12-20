@@ -1,4 +1,4 @@
-import { common, WantAgent } from '@kit.AbilityKit';
+import { common, WantAgent, wantAgent } from '@kit.AbilityKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
@@ -13,6 +13,20 @@ export interface ActiveNoticeState {
 }
 
 export class NotificationService {
+  private disconnectAgent?: WantAgent;
+
+  private async controlAgent(running: boolean): Promise<WantAgent> {
+    if (running && this.disconnectAgent) { return this.disconnectAgent; }
+    const agent = await wantAgent.getWantAgent({
+      wants: [{ bundleName: 'com.hmcm.clashmeta', abilityName: running ? 'DisconnectAbility' : 'ConnectAbility' }],
+      actionType: wantAgent.OperationType.START_ABILITY,
+      requestCode: running ? 8121 : 8122,
+      wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+    });
+    if (running) { this.disconnectAgent = agent; }
+    return agent;
+  }
+
   private promptedThisSession: boolean = false;
 
   async ensurePermission(context: common.UIAbilityContext): Promise<boolean> {
@@ -40,13 +54,15 @@ export class NotificationService {
   async publishVpnNotice(
     title: string,
     text: string,
-    agentObj?: WantAgent
+    agentObj: WantAgent | undefined,
+    running: boolean,
+    actionLabel: string
   ): Promise<boolean> {
     const request: notificationManager.NotificationRequest = {
-      id: VPN_NOTIFICATION_ID,
+      id: running ? VPN_NOTIFICATION_ID : VPN_NOTIFICATION_ID + 1,
       notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
       isAlertOnce: true,
-      tapDismissed: false,
+      tapDismissed: !running,
       wantAgent: agentObj,
       content: {
         notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
@@ -58,6 +74,10 @@ export class NotificationService {
     };
 
     try {
+      try {
+        const control = await this.controlAgent(running);
+        request.actionButtons = [{ title: actionLabel, wantAgent: control }];
+      } catch (err) {}
       await notificationManager.publish(request);
       return true;
     } catch (err) {
@@ -103,6 +123,7 @@ export class NotificationService {
       await notificationManager.cancelAll();
     } catch (err) {
       await this.cancel(VPN_NOTIFICATION_ID);
+      await this.cancel(VPN_NOTIFICATION_ID + 1);
     }
   }
 }

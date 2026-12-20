@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Conectar"
+    },
+    {
+      "name": "disconnect",
+      "value": "Desconectar"
+    },
+    {
+      "name": "connected",
+      "value": "Conectado"
+    },
+    {
+      "name": "disconnected",
+      "value": "desconectado"
+    },
+    {
+      "name": "form_switch",
+      "value": "Cambio rápido"
+    },
+    {
+      "name": "form_strip",
+      "value": "Estado de conexión"
+    },
+    {
+      "name": "form_panel",
+      "value": "control de poderes"
+    }
+  ]
+}

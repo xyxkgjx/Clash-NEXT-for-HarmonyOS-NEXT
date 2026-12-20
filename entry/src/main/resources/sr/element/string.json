@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Повежите се"
+    },
+    {
+      "name": "disconnect",
+      "value": "Прекини везу"
+    },
+    {
+      "name": "connected",
+      "value": "Повезано"
+    },
+    {
+      "name": "disconnected",
+      "value": "Дисцоннецтед"
+    },
+    {
+      "name": "form_switch",
+      "value": "Брзо пребацивање"
+    },
+    {
+      "name": "form_strip",
+      "value": "Статус везе"
+    },
+    {
+      "name": "form_panel",
+      "value": "Контрола проксија"
+    }
+  ]
+}

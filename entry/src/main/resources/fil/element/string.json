@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Kumonekta"
+    },
+    {
+      "name": "disconnect",
+      "value": "Idiskonekta"
+    },
+    {
+      "name": "connected",
+      "value": "Nakakonekta"
+    },
+    {
+      "name": "disconnected",
+      "value": "Nadiskonekta"
+    },
+    {
+      "name": "form_switch",
+      "value": "Mabilis na switch"
+    },
+    {
+      "name": "form_strip",
+      "value": "Katayuan ng koneksyon"
+    },
+    {
+      "name": "form_panel",
+      "value": "Kontrol ng proxy"
+    }
+  ]
+}

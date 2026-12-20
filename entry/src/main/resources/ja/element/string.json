@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "接続する"
+    },
+    {
+      "name": "disconnect",
+      "value": "切断する"
+    },
+    {
+      "name": "connected",
+      "value": "接続済み"
+    },
+    {
+      "name": "disconnected",
+      "value": "切断されました"
+    },
+    {
+      "name": "form_switch",
+      "value": "クイックスイッチ"
+    },
+    {
+      "name": "form_strip",
+      "value": "接続状態"
+    },
+    {
+      "name": "form_panel",
+      "value": "プロキシ制御"
+    }
+  ]
+}

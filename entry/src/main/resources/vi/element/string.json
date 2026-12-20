@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Kết nối"
+    },
+    {
+      "name": "disconnect",
+      "value": "Ngắt kết nối"
+    },
+    {
+      "name": "connected",
+      "value": "Đã kết nối"
+    },
+    {
+      "name": "disconnected",
+      "value": "Đã ngắt kết nối"
+    },
+    {
+      "name": "form_switch",
+      "value": "Chuyển đổi nhanh"
+    },
+    {
+      "name": "form_strip",
+      "value": "Trạng thái kết nối"
+    },
+    {
+      "name": "form_panel",
+      "value": "Kiểm soát proxy"
+    }
+  ]
+}

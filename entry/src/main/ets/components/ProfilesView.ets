@@ -421,6 +421,18 @@ export struct ProfilesView {
     .attributeModifier(new GlassSurface(this.palette, 'button', this.resolveBg(
       `prof_card_${p.id}`, p.active ? this.palette.bgChipActive : this.palette.bgCard,
       p.active ? this.palette.bgChipActiveHover : this.palette.bgHover, this.palette.bgPressed)))
+    .onMouse((ev: MouseEvent) => {
+      if (ev.button === MouseButton.Right && ev.action === MouseAction.Press) {
+        ev.stopPropagation();
+        this.menuTarget = p; this.sharedMenu = MenuAnchor.at('profile', ev.windowX, ev.windowY);
+      }
+    })
+    .gesture(LongPressGesture({ duration: 480 }).onAction((ev: GestureEvent) => {
+      const finger = ev.fingerList[0];
+      if (finger) {
+        this.menuTarget = p; this.sharedMenu = MenuAnchor.at('profile', finger.globalX, finger.globalY);
+      }
+    }))
     .hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.handleHover(`prof_card_${p.id}`, isHover);
@@ -573,10 +585,10 @@ export struct ProfilesView {
               .width('100%')
             } else if (this.createMode === 'file') {
               Row({ space: 10 }) {
-                Text(this.fileName || (this.strings.cancel === 'Cancel' ? 'No file selected' : '未选择文件'))
+                Text(this.fileName || (this.strings.extra['none']))
                   .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontSize(this.sz(13)).fontColor(this.palette.textSecondary)
-                Button(this.strings.cancel === 'Cancel' ? 'Choose file' : (this.fileUri ? '重新选择' : '选择文件'))
+                Button(this.strings.extra['choose'])
                   .fontSize(this.sz(13)).fontColor(this.palette.accent).height(36)
                   .backgroundColor(this.palette.bgChipActive).borderRadius(12)
                   .enabled(!this.picking && !this.isImporting)
@@ -675,7 +687,7 @@ export struct ProfilesView {
       .constraintSize({ maxWidth: 460, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB161E2B' : '#EAFFFFFF') : this.palette.bgCard)
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -692,7 +704,7 @@ export struct ProfilesView {
       this.fileName = decodeURIComponent(parts[parts.length - 1]);
       this.fileUri = uri;
     } catch (err) {
-      this.createError = this.strings.cancel === 'Cancel' ? 'Could not select file' : '未能选择文件';
+      this.createError = this.strings.extra['chooseError'];
     } finally { this.picking = false; }
   }
 
@@ -858,7 +870,7 @@ export struct ProfilesView {
       .constraintSize({ maxWidth: 420, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB161E2B' : '#EAFFFFFF') : this.palette.bgCard)
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -964,7 +976,7 @@ export struct ProfilesView {
         .width('100%')
         .fontSize(this.sz(13))
         .fontColor(this.palette.textPrimary)
-        .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB161E2B' : '#EAFFFFFF') : this.palette.bgCard)
+        .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
         .borderRadius(14)
         .border({ width: 1, color: this.palette.border })
         .padding(14)
@@ -997,7 +1009,7 @@ export struct ProfilesView {
               .fontSize(this.sz(17))
               .fontWeight(FontWeight.Bold)
               .fontColor(this.palette.textPrimary)
-            Text('?')
+            Text(this.profiles.find((item: ProfileItem) => item.id === this.deleteTargetId)?.name ?? '')
               .fontSize(this.sz(14))
               .fontColor(this.palette.textSecondary)
             Row({ space: 10 }) {
@@ -1052,7 +1064,7 @@ export struct ProfilesView {
       .constraintSize({ maxWidth: 340, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB161E2B' : '#EAFFFFFF') : this.palette.bgCard)
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')

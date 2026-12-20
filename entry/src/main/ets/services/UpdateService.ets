@@ -35,6 +35,8 @@ interface GitHubReleaseAsset {
 }
 
 interface GitHubLatestReleasePayload {
+  draft?: boolean;
+  prerelease?: boolean;
   tag_name?: string;
   name?: string;
   html_url?: string;
@@ -106,7 +108,20 @@ export function compareSemver(a: string, b: string): number {
       return -1;
     }
   }
-  return 0;
+  const preA = normalizeVersionTag(a).split('+')[0].split('-').slice(1).join('-');
+  const preB = normalizeVersionTag(b).split('+')[0].split('-').slice(1).join('-');
+  if (!preA || !preB) { return preA ? -1 : (preB ? 1 : 0); }
+  const aa = preA.split('.');
+  const bb = preB.split('.');
+  for (let i = 0; i < Math.min(aa.length, bb.length); i++) {
+    if (aa[i] === bb[i]) { continue; }
+    const na = /^\d+$/.test(aa[i]);
+    const nb = /^\d+$/.test(bb[i]);
+    if (na && nb) { return Number(aa[i]) - Number(bb[i]); }
+    if (na !== nb) { return na ? -1 : 1; }
+    return aa[i] > bb[i] ? 1 : -1;
+  }
+  return aa.length - bb.length;
 }
 
 function buildHttpProxy(cfg: UpdateProxyConfig): http.HttpProxy {
@@ -290,11 +305,12 @@ function makeFailure(current: string, errorMessage: string): UpdateCheckResult {
 }
 
 export class UpdateService {
-  private async fetchGitHubApi(usingProxy: boolean | http.HttpProxy, label: string): Promise<UpdateCheckResult> {
+  private async fetchGitHubApi(usingProxy: boolean | http.HttpProxy, label: string, beta: boolean): Promise<UpdateCheckResult> {
     const current = APP_VERSION_NAME;
     const req = http.createHttp();
     try {
-      const resp = await req.request(GITHUB_LATEST_RELEASE_API, {
+      const endpoint = beta ? GITHUB_LATEST_RELEASE_API.replace('/latest', '?per_page=100') : GITHUB_LATEST_RELEASE_API;
+      const resp = await req.request(endpoint, {
         method: http.RequestMethod.GET,
         connectTimeout: 8000,
         readTimeout: 10000,
@@ -312,7 +328,16 @@ export class UpdateService {
       }
 
       const rawText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
-      const parsed = JSON.parse(rawText) as GitHubLatestReleasePayload;
+      let parsed: GitHubLatestReleasePayload;
+      if (beta) {
+        const list = (JSON.parse(rawText) as GitHubLatestReleasePayload[]).filter((r: GitHubLatestReleasePayload) =>
+          !r.draft && /^v?\d+\.\d+\.\d+/.test(r.tag_name ?? ''));
+        if (!list.length) { return makeFailure(current, 'No releases'); }
+        list.sort((a: GitHubLatestReleasePayload, b: GitHubLatestReleasePayload) => compareSemver(b.tag_name ?? '', a.tag_name ?? ''));
+        parsed = list[0];
+      } else {
+        parsed = JSON.parse(rawText) as GitHubLatestReleasePayload;
+      }
       const tagRaw = parsed.tag_name ?? parsed.name ?? '';
       const latestVersion = normalizeVersionTag(tagRaw);
       if (latestVersion.length === 0) {
@@ -415,6 +440,7 @@ export class UpdateService {
         notes = htmlToMarkdownReleaseNotes(contentMatch[1]);
       }
 
+      if (latestVersion.includes('-')) { return makeFailure(current, 'Preview release'); }
       const hasUpdate = compareSemver(latestVersion, current) > 0;
       hilog.info(DOMAIN, TAG, '[%{public}s] Atom ok latest=%{public}s current=%{public}s hasUpdate=%{public}s notesLen=%{public}d',
         label, latestVersion, current, hasUpdate ? 'true' : 'false', notes.length);
@@ -526,16 +552,18 @@ export class UpdateService {
     }
   }
 
-  async checkForUpdates(localProxy?: UpdateProxyConfig): Promise<UpdateCheckResult> {
+  async checkForUpdates(localProxy?: UpdateProxyConfig, beta: boolean = false): Promise<UpdateCheckResult> {
     if (localProxy !== undefined && localProxy.port > 0) {
       hilog.info(DOMAIN, TAG, 'Checking updates via local Clash proxy %{public}s:%{public}d', localProxy.host, localProxy.port);
       const httpProxy = buildHttpProxy(localProxy);
 
-      const proxyApi = await this.fetchGitHubApi(httpProxy, 'proxy-api');
+      const proxyApi = await this.fetchGitHubApi(httpProxy, 'proxy-api', beta);
       if (proxyApi.success) {
         return proxyApi;
       }
 
+      // The latest-release web page and feed cannot reliably identify prereleases.
+      if (beta) { return this.fetchGitHubApi(false, 'direct-api', true); }
       const proxyAtom = await this.fetchGitHubAtomFeed(httpProxy, 'proxy-atom');
       if (proxyAtom.success) {
         return proxyAtom;
@@ -546,7 +574,7 @@ export class UpdateService {
         return proxyWeb;
       }
 
-      const directApi = await this.fetchGitHubApi(false, 'direct-api');
+      const directApi = await this.fetchGitHubApi(false, 'direct-api', beta);
       if (directApi.success) {
         return directApi;
       }
@@ -568,8 +596,8 @@ export class UpdateService {
     }
 
     hilog.info(DOMAIN, TAG, 'Checking updates directly (VPN off / no local proxy)');
-    const sysApi = await this.fetchGitHubApi(true, 'sys-api');
-    if (sysApi.success) {
+    const sysApi = await this.fetchGitHubApi(true, 'sys-api', beta);
+    if (sysApi.success || beta) {
       return sysApi;
     }
 

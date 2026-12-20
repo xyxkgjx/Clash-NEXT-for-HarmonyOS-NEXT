@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Συνδεθείτε"
+    },
+    {
+      "name": "disconnect",
+      "value": "Αποσύνδεση"
+    },
+    {
+      "name": "connected",
+      "value": "Συνδεδεμένος"
+    },
+    {
+      "name": "disconnected",
+      "value": "Αποσυνδέθηκε"
+    },
+    {
+      "name": "form_switch",
+      "value": "Γρήγορος διακόπτης"
+    },
+    {
+      "name": "form_strip",
+      "value": "Κατάσταση σύνδεσης"
+    },
+    {
+      "name": "form_panel",
+      "value": "Έλεγχος μεσολάβησης"
+    }
+  ]
+}

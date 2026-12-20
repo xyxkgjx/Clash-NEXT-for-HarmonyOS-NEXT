@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "connect",
+      "value": "Unganisha"
+    },
+    {
+      "name": "disconnect",
+      "value": "Tenganisha"
+    },
+    {
+      "name": "connected",
+      "value": "Imeunganishwa"
+    },
+    {
+      "name": "disconnected",
+      "value": "Imetenganishwa"
+    },
+    {
+      "name": "form_switch",
+      "value": "Kubadili haraka"
+    },
+    {
+      "name": "form_strip",
+      "value": "Hali ya muunganisho"
+    },
+    {
+      "name": "form_panel",
+      "value": "Udhibiti wa wakala"
+    }
+  ]
+}

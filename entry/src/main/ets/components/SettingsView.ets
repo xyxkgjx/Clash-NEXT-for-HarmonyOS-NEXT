@@ -1,3 +1,4 @@
+import { BackupPanel } from './BackupPanel';
 import { GlassSurface, GlassMenu, MenuAnchor } from './Glass';
 ﻿import {
   AccessControlMode,
@@ -88,8 +89,9 @@ struct SettingSwitchRow {
     .width('100%')
     .constraintSize({ minHeight: 56 })
     .padding({ left: this.icon !== null ? 14 : 16, right: 16, top: 10, bottom: 10 })
+    .onTouch((ev: TouchEvent) => { this.isHovered = ev.type === TouchType.Down; })
     .backgroundColor(this.isEnabled && this.isHovered ? this.palette.bgHover : Color.Transparent)
-    .hoverEffect(HoverEffect.None)
+    .borderRadius(15).hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.isHovered = this.isEnabled ? isHover : false;
     })
@@ -145,9 +147,10 @@ struct SettingValueRow {
       Text(this.value)
         .fontSize(Math.round(13.5 * this.fontScale))
         .fontColor(this.isEnabled ? this.palette.accent : this.palette.textMuted)
-        .maxLines(1)
+        .maxLines(2)
+        .textAlign(TextAlign.End)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: 180 })
+        .constraintSize({ maxWidth: '42%' })
 
       Text('›')
         .fontSize(19)
@@ -162,7 +165,7 @@ struct SettingValueRow {
         : (this.isPressed ? this.palette.bgPressed : (this.isHovered ? this.palette.bgHover : Color.Transparent))
     )
     .enabled(this.isEnabled)
-    .hoverEffect(HoverEffect.None)
+    .borderRadius(15).hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.isHovered = this.isEnabled ? isHover : false;
     })
@@ -204,7 +207,10 @@ export struct SettingsView {
   onUpdateMeta: (next: MetaFeatureSettings) => void = () => {};
   onResetMeta: () => void = () => {};
   onImportGeoFile: (fileName: string) => void = () => {};
+  onRestoring: (active: boolean) => void = () => {};
+  onRestored: () => void = () => {};
   onCheckUpdate: () => void = () => {};
+  onViewAgreement: () => void = () => {};
 
   @State private newBundleInput: string = '';
   @State private appCatalog: AppCatalogItem[] = [];
@@ -336,25 +342,21 @@ export struct SettingsView {
   }
 
   private sharingHint(): string {
-    const en = this.resolvedLocale.startsWith('en');
-    if (!this.isRunning) { return en ? 'Start the proxy to share this connection.' : '启动代理后即可共享。'; }
+    if (!this.isRunning) { return this.strings.extra['start']; }
     if (this.sharedPort === 0) {
-      return en ? 'No shared listener. Check the mixed port and bind address.' : '未监听共享端口，请检查混合端口和绑定地址。';
+      return this.strings.extra['listener'];
     }
-    if (this.sharedPort < 0) { return en ? 'Checking the shared port…' : '正在确认共享端口…'; }
+    if (this.sharedPort < 0) { return this.strings.extra['checking']; }
     if (this.localAddresses.length === 0) {
-      return en ? 'No matching IPv4 address. Check the hotspot, network and bind address.' :
-        '未找到匹配的本机 IPv4，请检查热点、网络和绑定地址。';
+      return this.strings.extra['address'];
     }
-    return en ? `On the other device, select Manual Wi-Fi proxy. Match its IPv4 address to a row above and use that Hostname and port ${this.sharedPort}.` :
-      `在接入设备的 WLAN 设置中选择手动代理。按该设备的 IPv4 地址找到对应行，填写「主机名」，端口填 ${this.sharedPort}。连接本机热点时可核对热点网关。`;
+    return this.strings.extra['manual'] + ' ' + this.sharedPort;
   }
 
   private sharingRow(entry: string): string {
     const parts = entry.split('|');
-    const en = this.resolvedLocale.startsWith('en');
-    const prefix = parts[1] ? (en ? 'Client ' : '接入设备 ') + parts[1] + '  →  ' : '';
-    return prefix + (en ? 'Hostname  ' : '主机名  ') + parts[0];
+    const prefix = parts[1] ? (this.strings.extra['client']) + '  ' + parts[1] + '  →  ' : '';
+    return prefix + (this.strings.extra['host']) + '  ' + parts[0];
   }
 
   @Builder
@@ -367,8 +369,7 @@ export struct SettingsView {
           Text(this.sharingRow(entry)).fontSize(this.sz(13)).fontColor(this.palette.textPrimary)
         }, (entry: string) => entry + this.resolvedLocale)
         if (this.sharedAuth) {
-          Text(this.resolvedLocale.startsWith('en') ? 'Authentication is configured. Some clients may require credentials.' :
-            '当前代理配置了身份验证，部分客户端还需提供用户名和密码。')
+          Text(this.strings.extra['auth'])
             .fontSize(this.sz(12)).fontColor(this.palette.textSecondary)
         }
       }
@@ -538,7 +539,7 @@ export struct SettingsView {
   }
 
   private getHeaderTitle(): string {
-    if (this.subPage === 'app') { return (this.resolvedLocale.startsWith('zh') ? '应用外观' : this.strings.settingsApp); }
+    if (this.subPage === 'app') { return this.strings.extra['appearance']; }
     if (this.subPage === 'language') { return this.strings.language; }
     if (this.subPage === 'network') { return this.strings.settingsNetwork; }
     if (this.subPage === 'access_control') { return this.strings.accessControlPackages; }
@@ -652,11 +653,31 @@ export struct SettingsView {
     ];
   }
 
-  private openEnumPicker(field: string, title: string, current: string, options: Array<[string, string]>): void {
+  private optionLabel(value: string): string {
+    switch (value) {
+      case 'default': return this.strings.dontModify;
+      case 'off': return this.strings.disabled;
+      case 'info': return this.strings.extra['optInfo'];
+      case 'warning': return this.strings.extra['optWarning'];
+      case 'error': return this.strings.extra['optError'];
+      case 'debug': return this.strings.extra['optDebug'];
+      case 'silent': return this.strings.extra['optSilent'];
+      case 'normal': return this.strings.extra['optNormal'];
+      case 'blacklist': return this.strings.extra['optBlacklist'];
+      case 'whitelist': return this.strings.extra['optWhitelist'];
+      case 'strict': return this.strings.extra['optStrict'];
+      case 'always': return this.strings.extra['optAlways'];
+      case 'fake-ip': return this.strings.extra['optFakeIp'] + ' (fake-ip)';
+      case 'redir-host': return this.strings.extra['optRedirHost'] + ' (redir-host)';
+      default: return value;
+    }
+  }
+
+  private openEnumPicker(field: string, title: string, current: string, values: string[]): void {
     this.selectDialogField = field;
     this.selectDialogTitle = title;
     this.selectDialogCurrent = current;
-    this.selectDialogOptions = options;
+    this.selectDialogOptions = values.map((value: string): [string, string] => [value, this.optionLabel(value)]);
   }
 
   private notifyRestartIfNeeded(): void {
@@ -807,7 +828,7 @@ export struct SettingsView {
           Text(summary)
             .fontSize(this.sz(12))
             .fontColor(this.palette.textMuted)
-            .maxLines(1)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }
@@ -830,7 +851,7 @@ export struct SettingsView {
     .constraintSize({ minHeight: 56 })
     .padding({ left: 14, right: 14, top: 10, bottom: 10 })
     .backgroundColor(this.resolveBg(key, Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-    .hoverEffect(HoverEffect.None)
+    .borderRadius(15).hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.handleHover(key, isHover);
     })
@@ -867,7 +888,7 @@ export struct SettingsView {
             this.palette.bgPressed
           )
         )
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover(`menu_theme_${m}`, isHover);
         })
@@ -914,7 +935,7 @@ export struct SettingsView {
             this.palette.bgPressed
           )
         )
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover(`menu_stack_${s}`, isHover);
         })
@@ -961,7 +982,7 @@ export struct SettingsView {
             this.palette.bgPressed
           )
         )
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover(`menu_access_${m}`, isHover);
         })
@@ -987,17 +1008,17 @@ export struct SettingsView {
   buildMainSettings() {
     Column({ space: 18 }) {
       Column({ space: 7 }) {
-        Text(this.resolvedLocale.startsWith('en') ? 'General' : '通用')
+        Text(this.strings.extra['general'])
           .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
         Column() {
-          this.buildNavRow('nav_app', $r('app.media.ic_settings_app'), (this.resolvedLocale.startsWith('zh') ? '应用外观' : this.strings.settingsApp), `${this.getThemeLabel()} · ${this.getLangLabel()}`, () => {
+          this.buildNavRow('nav_app', $r('app.media.ic_settings_app'), this.strings.extra['appearance'], `${this.getThemeLabel()} · ${this.getLangLabel()}`, () => {
             this.openSub('app');
           })
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
           SettingSwitchRow({
             icon: $r('app.media.ic_settings_notice'),
             title: this.strings.showTrafficNotice,
-            desc: this.resolvedLocale.startsWith('en') ? 'Turn off to hide the app notification' : '关闭后不显示应用的代理运行通知',
+            desc: this.strings.showTrafficNoticeDesc,
             isOn: this.prefs.showTrafficInNotice,
             isEnabled: true,
             fontScale: this.fontScale,
@@ -1015,7 +1036,7 @@ export struct SettingsView {
         .clip(true)
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 7 }) {
-        Text(this.resolvedLocale.startsWith('en') ? 'Connection and sharing' : '连接与共享')
+        Text(this.strings.extra['sharing'])
           .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
         Column() {
           this.buildNavRow('nav_network', $r('app.media.ic_settings_network'), this.strings.settingsNetwork, `${this.getStackLabel()} · ${this.getAccessModeLabel()}`, () => {
@@ -1039,8 +1060,8 @@ export struct SettingsView {
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
           SettingSwitchRow({
             icon: $r('app.media.ic_settings_share'),
-            title: this.resolvedLocale.startsWith('en') ? 'LAN sharing' : '局域网共享',
-            desc: this.resolvedLocale.startsWith('en') ? 'Wi-Fi and hotspot · Trusted networks only' : 'Wi-Fi 与个人热点 · 仅在可信网络开启',
+            title: this.strings.extra['lan'],
+            desc: this.strings.extra['trust'],
             isOn: this.overrideSettings.allowLan === 'true',
             isEnabled: !this.isBusy,
             fontScale: this.fontScale,
@@ -1062,14 +1083,14 @@ export struct SettingsView {
         .clip(true)
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 7 }) {
-        Text(this.resolvedLocale.startsWith('en') ? 'Proxy and rules' : '代理与规则')
+        Text(this.strings.extra['rules'])
           .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
         Column() {
-          this.buildNavRow('nav_override', $r('app.media.ic_settings_override'), this.strings.settingsOverride, `Mixed ${this.formatPortLabel(this.overrideSettings.mixedPort)}`, () => {
+          this.buildNavRow('nav_override', $r('app.media.ic_settings_override'), this.strings.settingsOverride, `${this.strings.mixedPort} · ${this.formatPortLabel(this.overrideSettings.mixedPort)}`, () => {
             this.openSub('override');
           })
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
-          this.buildNavRow('nav_meta', $r('app.media.ic_settings_meta'), this.strings.settingsMeta, 'Sniffer / TCP Concurrent / Unified Delay', () => {
+          this.buildNavRow('nav_meta', $r('app.media.ic_settings_meta'), this.strings.settingsMeta, [this.strings.snifferEnable, this.strings.tcpConcurrent, this.strings.unifiedDelay].join(' · '), () => {
             this.openSub('meta');
           })
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
@@ -1083,7 +1104,7 @@ export struct SettingsView {
         .clip(true)
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 7 }) {
-        Text(this.resolvedLocale.startsWith('en') ? 'About' : '关于')
+        Text(this.strings.extra['about'])
           .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
         Column() {
           this.buildNavRow(
@@ -1099,10 +1120,10 @@ export struct SettingsView {
             this.latestVersionFound.length > 0
           )
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
-          this.buildNavRow('feedback', $r('app.media.ic_settings_feedback'), this.resolvedLocale.startsWith('en') ? 'Feedback' : '意见反馈',
+          this.buildNavRow('feedback', $r('app.media.ic_settings_feedback'), this.strings.extra['feedback'],
             'xyxkgjx@foxmail.com', () => {
               copyToClipboard('xyxkgjx@foxmail.com', this.getUIContext(),
-                this.resolvedLocale.startsWith('en') ? 'Feedback email copied' : '已复制反馈邮箱');
+                this.strings.extra['copied']);
             })
         }
         .width('100%')
@@ -1124,13 +1145,25 @@ export struct SettingsView {
         }
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
         .backgroundColor(this.resolveBg('row_theme', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover('row_theme', isHover);
         })
         .onTouch((ev: TouchEvent) => {
           this.handleTouch('row_theme', ev);
         })
+        .onMouse((ev: MouseEvent) => {
+          if (ev.button === MouseButton.Right && ev.action === MouseAction.Press) {
+            ev.stopPropagation();
+            this.sharedMenu = MenuAnchor.at('theme', ev.windowX, ev.windowY);
+          }
+        })
+        .gesture(LongPressGesture({ duration: 480 }).onAction((ev: GestureEvent) => {
+          const finger = ev.fingerList[0];
+          if (finger) {
+            this.sharedMenu = MenuAnchor.at('theme', finger.globalX, finger.globalY);
+          }
+        }))
         .onClick((event: ClickEvent) => {
           this.clearHover();
           this.sharedMenu = new MenuAnchor('theme', event);
@@ -1190,8 +1223,8 @@ export struct SettingsView {
 
       Column() {
         SettingSwitchRow({
-          title: this.resolvedLocale.startsWith('en') ? 'Color gradient' : '渐变背景',
-          desc: this.resolvedLocale.startsWith('en') ? 'Use soft colors behind the interface' : '开启彩色渐变，关闭后使用纯色背景',
+          title: this.strings.extra['gradient'],
+          desc: this.strings.extra['soft'],
           isOn: this.prefs.colorfulBackground,
           fontScale: this.fontScale,
           palette: this.palette,
@@ -1203,8 +1236,8 @@ export struct SettingsView {
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
         SettingSwitchRow({
-          title: this.resolvedLocale.startsWith('en') ? 'Translucent style' : '通透质感',
-          desc: this.resolvedLocale.startsWith('en') ? 'Soft highlights and translucent surfaces' : '为卡片、按钮和菜单添加通透材质与高光',
+          title: this.strings.extra['glass'],
+          desc: this.strings.extra['shine'],
           isOn: this.prefs.liquidGlass,
           fontScale: this.fontScale,
           palette: this.palette,
@@ -1218,11 +1251,11 @@ export struct SettingsView {
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
           Column({ space: 8 }) {
             Row() {
-              Text(this.resolvedLocale.startsWith('en') ? 'Background transparency' : '背景透明度')
+              Text(this.strings.extra['alpha'])
                 .fontSize(this.sz(15)).fontColor(this.palette.textPrimary)
               Blank()
               Text(`${this.prefs.transparency}%`).fontSize(this.sz(14)).fontWeight(600).fontColor(this.palette.accent)
-              Button(this.resolvedLocale.startsWith('en') ? 'Reset' : '设为默认', { type: ButtonType.Capsule })
+              Button(this.strings.extra['reset'], { type: ButtonType.Capsule })
                 .fontSize(this.sz(12)).fontColor(this.palette.accent).fontWeight(500)
                 .height(32).padding({ left: 12, right: 12 }).margin({ left: 12 })
                 .backgroundColor(this.palette.bgChipActive)
@@ -1241,8 +1274,7 @@ export struct SettingsView {
                 next.transparency = value;
                 this.onUpdatePrefs(next);
               })
-            Text(this.resolvedLocale.startsWith('en') ? 'Menus and selections keep a stronger fill for contrast.' :
-              '数值越大越透明，菜单和选中项会保留更深的底色。')
+            Text(this.strings.extra['contrast'])
               .fontSize(this.sz(12)).fontColor(this.palette.textSecondary)
           }.alignItems(HorizontalAlign.Start).width('100%').padding(16)
         }
@@ -1278,7 +1310,7 @@ export struct SettingsView {
             .padding(6)
             .borderRadius(8)
             .backgroundColor(this.resolveBg('lang_clear', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-            .hoverEffect(HoverEffect.None)
+            .borderRadius(15).hoverEffect(HoverEffect.None)
             .onHover((isHover: boolean) => {
               this.handleHover('lang_clear', isHover);
             })
@@ -1335,7 +1367,7 @@ export struct SettingsView {
               this.palette.bgPressed
             )
           )
-          .hoverEffect(HoverEffect.None)
+          .borderRadius(15).hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean) => {
             this.handleHover(`lang_${opt.code}`, isHover);
           })
@@ -1477,7 +1509,7 @@ export struct SettingsView {
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
         .backgroundColor(this.resolveBg('row_stack', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
         .enabled(!this.isRunning)
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           if (!this.isRunning) {
             this.handleHover('row_stack', isHover);
@@ -1488,6 +1520,18 @@ export struct SettingsView {
             this.handleTouch('row_stack', ev);
           }
         })
+        .onMouse((ev: MouseEvent) => {
+          if (ev.button === MouseButton.Right && ev.action === MouseAction.Press) {
+            ev.stopPropagation();
+            this.sharedMenu = MenuAnchor.at('stack', ev.windowX, ev.windowY);
+          }
+        })
+        .gesture(LongPressGesture({ duration: 480 }).onAction((ev: GestureEvent) => {
+          const finger = ev.fingerList[0];
+          if (finger) {
+            this.sharedMenu = MenuAnchor.at('stack', finger.globalX, finger.globalY);
+          }
+        }))
         .onClick((event: ClickEvent) => {
           this.clearHover();
           this.sharedMenu = new MenuAnchor('stack', event);
@@ -1507,7 +1551,7 @@ export struct SettingsView {
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
         .backgroundColor(this.resolveBg('row_access_mode', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
         .enabled(!this.isRunning)
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           if (!this.isRunning) {
             this.handleHover('row_access_mode', isHover);
@@ -1518,6 +1562,18 @@ export struct SettingsView {
             this.handleTouch('row_access_mode', ev);
           }
         })
+        .onMouse((ev: MouseEvent) => {
+          if (ev.button === MouseButton.Right && ev.action === MouseAction.Press) {
+            ev.stopPropagation();
+            this.sharedMenu = MenuAnchor.at('access', ev.windowX, ev.windowY);
+          }
+        })
+        .gesture(LongPressGesture({ duration: 480 }).onAction((ev: GestureEvent) => {
+          const finger = ev.fingerList[0];
+          if (finger) {
+            this.sharedMenu = MenuAnchor.at('access', finger.globalX, finger.globalY);
+          }
+        }))
         .onClick((event: ClickEvent) => {
           this.clearHover();
           this.sharedMenu = new MenuAnchor('access', event);
@@ -1573,7 +1629,7 @@ export struct SettingsView {
             .padding(6)
             .borderRadius(8)
             .backgroundColor(this.resolveBg('app_clear', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-            .hoverEffect(HoverEffect.None)
+            .borderRadius(15).hoverEffect(HoverEffect.None)
             .onHover((isHover: boolean) => {
               this.handleHover('app_clear', isHover);
             })
@@ -1613,7 +1669,7 @@ export struct SettingsView {
           .backgroundColor(this.resolveBg('app_add', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
           .borderRadius(12)
           .stateEffect(false)
-          .hoverEffect(HoverEffect.None)
+          .borderRadius(15).hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean) => {
             this.handleHover('app_add', isHover);
           })
@@ -1649,7 +1705,7 @@ export struct SettingsView {
                   ? this.palette.accent
                   : (this.hoveredKey === `cat_${cat}` ? this.palette.borderHover : this.palette.border)
               })
-              .hoverEffect(HoverEffect.None)
+              .borderRadius(15).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover(`cat_${cat}`, isHover);
               })
@@ -1710,7 +1766,7 @@ export struct SettingsView {
                 .backgroundColor(
                   this.resolveBg(`custom_del_${pkg}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed)
                 )
-                .hoverEffect(HoverEffect.None)
+                .borderRadius(15).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover(`custom_del_${pkg}`, isHover);
                 })
@@ -1742,7 +1798,7 @@ export struct SettingsView {
             .backgroundColor(
               this.resolveBg(`custom_row_${pkg}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed)
             )
-            .hoverEffect(HoverEffect.None)
+            .borderRadius(15).hoverEffect(HoverEffect.None)
             .onHover((isHover: boolean) => {
               this.handleHover(`custom_row_${pkg}`, isHover);
             })
@@ -1857,7 +1913,7 @@ export struct SettingsView {
             .backgroundColor(
               this.resolveBg(`app_row_${item.bundleName}`, Color.Transparent, this.palette.bgHover, this.palette.bgPressed)
             )
-            .hoverEffect(HoverEffect.None)
+            .borderRadius(15).hoverEffect(HoverEffect.None)
             .onHover((isHover: boolean) => {
               this.handleHover(`app_row_${item.bundleName}`, isHover);
             })
@@ -2001,19 +2057,12 @@ export struct SettingsView {
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
         SettingValueRow({
           title: this.strings.logLevel,
-          value: this.overrideSettings.logLevel === 'default' ? this.strings.dontModify : this.overrideSettings.logLevel.toUpperCase(),
+          value: this.optionLabel(this.overrideSettings.logLevel),
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
           onTap: () => {
-            this.openEnumPicker('ov_logLevel', this.strings.logLevel, this.overrideSettings.logLevel, [
-              ['default', this.strings.dontModify],
-              ['info', 'INFO'],
-              ['warning', 'WARNING'],
-              ['error', 'ERROR'],
-              ['debug', 'DEBUG'],
-              ['silent', 'SILENT']
-            ]);
+            this.openEnumPicker('ov_logLevel', this.strings.logLevel, this.overrideSettings.logLevel, ['default', 'info', 'warning', 'error', 'debug', 'silent']);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -2111,17 +2160,12 @@ export struct SettingsView {
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
         SettingValueRow({
           title: this.strings.dnsEnhancedMode,
-          value: this.overrideSettings.dnsEnhancedMode === 'default' ? this.strings.dontModify : this.overrideSettings.dnsEnhancedMode,
+          value: this.optionLabel(this.overrideSettings.dnsEnhancedMode),
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
           onTap: () => {
-            this.openEnumPicker('ov_dnsEnhancedMode', this.strings.dnsEnhancedMode, this.overrideSettings.dnsEnhancedMode, [
-              ['default', this.strings.dontModify],
-              ['fake-ip', 'fake-ip'],
-              ['redir-host', 'redir-host'],
-              ['normal', 'normal']
-            ]);
+            this.openEnumPicker('ov_dnsEnhancedMode', this.strings.dnsEnhancedMode, this.overrideSettings.dnsEnhancedMode, ['default', 'fake-ip', 'redir-host', 'normal']);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -2171,16 +2215,12 @@ export struct SettingsView {
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
         SettingValueRow({
           title: this.strings.fakeIpFilterMode,
-          value: this.overrideSettings.fakeIpFilterMode === 'default' ? this.strings.dontModify : this.overrideSettings.fakeIpFilterMode,
+          value: this.optionLabel(this.overrideSettings.fakeIpFilterMode),
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
           onTap: () => {
-            this.openEnumPicker('ov_fakeIpFilterMode', this.strings.fakeIpFilterMode, this.overrideSettings.fakeIpFilterMode, [
-              ['default', this.strings.dontModify],
-              ['blacklist', 'blacklist'],
-              ['whitelist', 'whitelist']
-            ]);
+            this.openEnumPicker('ov_fakeIpFilterMode', this.strings.fakeIpFilterMode, this.overrideSettings.fakeIpFilterMode, ['default', 'blacklist', 'whitelist']);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -2234,6 +2274,7 @@ export struct SettingsView {
       .attributeModifier(new GlassSurface(this.palette))
 
       Button(this.strings.resetOverride)
+        .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(14) })
         .width('100%')
         .height(46)
         .fontSize(this.sz(14.5))
@@ -2248,7 +2289,7 @@ export struct SettingsView {
         )
         .borderRadius(14)
         .stateEffect(false)
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover('btn_reset_ov', isHover);
         })
@@ -2306,17 +2347,12 @@ export struct SettingsView {
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
         SettingValueRow({
           title: this.strings.findProcessMode,
-          value: this.metaSettings.findProcessMode === 'default' ? this.strings.dontModify : this.metaSettings.findProcessMode,
+          value: this.optionLabel(this.metaSettings.findProcessMode),
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
           onTap: () => {
-            this.openEnumPicker('meta_findProcessMode', this.strings.findProcessMode, this.metaSettings.findProcessMode, [
-              ['default', this.strings.dontModify],
-              ['off', 'off'],
-              ['strict', 'strict'],
-              ['always', 'always']
-            ]);
+            this.openEnumPicker('meta_findProcessMode', this.strings.findProcessMode, this.metaSettings.findProcessMode, ['default', 'off', 'strict', 'always']);
           }
         })
       }
@@ -2516,7 +2552,8 @@ export struct SettingsView {
             .layoutWeight(1)
 
             Button(this.strings.importGeoFile)
-              .height(34)
+              .constraintSize({ maxWidth: '44%', minHeight: 36 })
+              .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(12.5) })
               .fontSize(this.sz(12.5))
               .fontColor(this.palette.accent)
               .backgroundColor(
@@ -2529,7 +2566,7 @@ export struct SettingsView {
               )
               .borderRadius(10)
               .stateEffect(false)
-              .hoverEffect(HoverEffect.None)
+              .borderRadius(15).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover(`meta_geo_${st.fileName}`, isHover);
               })
@@ -2549,6 +2586,7 @@ export struct SettingsView {
       .attributeModifier(new GlassSurface(this.palette))
 
       Button(this.strings.resetMeta)
+        .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(14) })
         .width('100%')
         .height(46)
         .fontSize(this.sz(14.5))
@@ -2563,7 +2601,7 @@ export struct SettingsView {
         )
         .borderRadius(14)
         .stateEffect(false)
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover('btn_reset_meta', isHover);
         })
@@ -2603,7 +2641,8 @@ export struct SettingsView {
             .layoutWeight(1)
 
             Button(this.strings.importGeoFile)
-              .height(34)
+              .constraintSize({ maxWidth: '44%', minHeight: 36 })
+              .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(12.5) })
               .fontSize(this.sz(12.5))
               .fontColor(this.palette.accent)
               .backgroundColor(
@@ -2616,7 +2655,7 @@ export struct SettingsView {
               )
               .borderRadius(10)
               .stateEffect(false)
-              .hoverEffect(HoverEffect.None)
+              .borderRadius(15).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover(`geo_${st.fileName}`, isHover);
               })
@@ -2640,6 +2679,9 @@ export struct SettingsView {
   @Builder
   buildHelpSubPage() {
     Column({ space: 14 }) {
+      BackupPanel({ strings: this.strings, palette: this.palette, running: this.isRunning || this.isBusy,
+        onRestoring: (active: boolean) => this.onRestoring(active),
+        onRestored: () => this.onRestored() })
       Column() {
         Row({ space: 10 }) {
           Column({ space: 2 }) {
@@ -2673,6 +2715,7 @@ export struct SettingsView {
             LoadingProgress().width(18).height(18).color(this.palette.accent)
           } else {
             Text(`v${APP_VERSION_NAME} (HarmonyOS NEXT)`).fontSize(this.sz(13.5)).fontColor(this.palette.textMuted)
+              .constraintSize({ maxWidth: '45%' }).textAlign(TextAlign.End)
             Text('›').fontSize(19).fontColor(this.palette.textMuted)
           }
         }
@@ -2681,7 +2724,7 @@ export struct SettingsView {
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .backgroundColor(this.resolveBg('help_check_update', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
         .enabled(!this.isCheckingUpdate)
-        .hoverEffect(HoverEffect.None)
+        .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           if (!this.isCheckingUpdate) {
             this.handleHover('help_check_update', isHover);
@@ -2701,11 +2744,21 @@ export struct SettingsView {
         Row() {
           Text(this.strings.coreVersionLabel).fontSize(this.sz(15)).fontColor(this.palette.textPrimary).layoutWeight(1)
           Text(this.coreVersion).fontSize(this.sz(13.5)).fontColor(this.palette.accent)
+            .constraintSize({ maxWidth: '50%' }).textAlign(TextAlign.End)
         }
         .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
 
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
 
+        SettingSwitchRow({
+          title: this.strings.extra['beta'],
+          isOn: this.prefs.receiveBeta, palette: this.palette, fontScale: this.fontScale,
+          onToggle: (value: boolean) => {
+            const next = this.prefs.clone();
+            next.receiveBeta = value;
+            this.onUpdatePrefs(next);
+          }
+        })
         SettingSwitchRow({
           title: this.strings.autoCheckUpdateTitle,
           desc: this.strings.autoCheckUpdateSub,
@@ -2726,7 +2779,7 @@ export struct SettingsView {
       .attributeModifier(new GlassSurface(this.palette))
 
       Column() {
-        this.buildNavRow('link_wiki', '📖', 'Clash Meta Wiki', CLASH_WIKI_URL, () => {
+        this.buildNavRow('link_wiki', '📖', 'Clash Meta · ' + this.strings.extra['wikiLink'], CLASH_WIKI_URL, () => {
           openExternalUrl(CLASH_WIKI_URL, this.getUIContext());
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
@@ -2744,10 +2797,14 @@ export struct SettingsView {
       .attributeModifier(new GlassSurface(this.palette))
 
       Column({ space: 8 }) {
-        Text(this.strings.disclaimerTitle)
-          .fontSize(this.sz(14.5))
-          .fontWeight(600)
-          .fontColor(this.palette.textPrimary)
+        Row({ space: 8 }) {
+          Text(this.strings.disclaimerTitle)
+            .fontSize(this.sz(14.5))
+            .fontWeight(600)
+            .fontColor(this.palette.textPrimary)
+            .layoutWeight(1)
+          Text('›').fontSize(this.sz(18)).fontColor(this.palette.textMuted)
+        }.width('100%')
         Text(this.strings.disclaimerBody)
           .fontSize(this.sz(13))
           .lineHeight(this.sz(19))
@@ -2757,7 +2814,15 @@ export struct SettingsView {
       .width('100%')
       .padding(16)
       .borderRadius(18)
-      .attributeModifier(new GlassSurface(this.palette))
+      .attributeModifier(new GlassSurface(this.palette, 'card',
+        this.resolveBg('agreement', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
+      .hoverEffect(HoverEffect.None)
+      .onHover((hover: boolean) => this.handleHover('agreement', hover))
+      .onTouch((ev: TouchEvent) => this.handleTouch('agreement', ev))
+      .onClick(() => {
+        this.clearHover();
+        this.onViewAgreement();
+      })
     }
   }
 
@@ -2802,7 +2867,7 @@ export struct SettingsView {
                 .backgroundColor(this.resolveBg('edit_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
                 .borderRadius(12)
                 .stateEffect(false)
-                .hoverEffect(HoverEffect.None)
+                .borderRadius(15).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('edit_cancel', isHover);
                 })
@@ -2820,7 +2885,7 @@ export struct SettingsView {
                 .backgroundColor(this.resolveBg('edit_confirm', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
                 .borderRadius(12)
                 .stateEffect(false)
-                .hoverEffect(HoverEffect.None)
+                .borderRadius(15).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('edit_confirm', isHover);
                 })
@@ -2844,7 +2909,7 @@ export struct SettingsView {
       .constraintSize({ maxWidth: 380, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB17263A' : '#EAFFFFFF') : this.palette.bgCard)
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -2883,7 +2948,7 @@ export struct SettingsView {
                 )
                 .borderRadius(12)
                 .stateEffect(false)
-                .hoverEffect(HoverEffect.None)
+                .borderRadius(15).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('reset_ov_cancel', isHover);
                 })
@@ -2903,7 +2968,7 @@ export struct SettingsView {
                 )
                 .borderRadius(12)
                 .stateEffect(false)
-                .hoverEffect(HoverEffect.None)
+                .borderRadius(15).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('reset_ov_confirm', isHover);
                 })
@@ -2929,7 +2994,7 @@ export struct SettingsView {
       .constraintSize({ maxWidth: 360, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB17263A' : '#EAFFFFFF') : this.palette.bgCard)
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -2973,9 +3038,8 @@ export struct SettingsView {
                 }
               }
               .width('100%')
-              .height(44)
-              .padding({ left: 14, right: 14 })
-              .borderRadius(12)
+              .constraintSize({ minHeight: 44 })
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
               .backgroundColor(
                 this.resolveBg(
                   `opt_${opt[0]}`,
@@ -2984,7 +3048,7 @@ export struct SettingsView {
                   this.palette.bgPressed
                 )
               )
-              .hoverEffect(HoverEffect.None)
+              .borderRadius(15).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover(`opt_${opt[0]}`, isHover);
               })
@@ -3005,7 +3069,7 @@ export struct SettingsView {
               .backgroundColor(this.resolveBg('opt_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
               .borderRadius(12)
               .stateEffect(false)
-              .hoverEffect(HoverEffect.None)
+              .borderRadius(15).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover('opt_cancel', isHover);
               })
@@ -3027,7 +3091,7 @@ export struct SettingsView {
       .constraintSize({ maxWidth: 380, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB17263A' : '#EAFFFFFF') : this.palette.bgCard)
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -3066,7 +3130,7 @@ export struct SettingsView {
                 )
                 .borderRadius(12)
                 .stateEffect(false)
-                .hoverEffect(HoverEffect.None)
+                .borderRadius(15).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('reset_meta_cancel', isHover);
                 })
@@ -3086,7 +3150,7 @@ export struct SettingsView {
                 )
                 .borderRadius(12)
                 .stateEffect(false)
-                .hoverEffect(HoverEffect.None)
+                .borderRadius(15).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('reset_meta_confirm', isHover);
                 })
@@ -3112,7 +3176,7 @@ export struct SettingsView {
       .constraintSize({ maxWidth: 360, maxHeight: '88%' })
       .padding(20)
       .borderRadius(20)
-      .backgroundColor(this.palette.liquid ? (this.palette.isDark ? '#EB17263A' : '#EAFFFFFF') : this.palette.bgCard)
+      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
       .border({ width: 1, color: this.palette.border })
     }
     .width('100%')
@@ -3130,7 +3194,7 @@ export struct SettingsView {
               .padding({ left: 6, right: 10, top: 6, bottom: 6 })
               .borderRadius(10)
               .backgroundColor(this.resolveBg('nav_back', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-              .hoverEffect(HoverEffect.None)
+              .borderRadius(15).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover('nav_back', isHover);
               })
