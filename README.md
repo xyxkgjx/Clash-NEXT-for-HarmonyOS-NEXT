@@ -73,47 +73,39 @@
 
 ## 安装说明
 
-### 方式一 · 使用签名工具安装
+> 由于网络代理工具无法上架华为鸿蒙应用市场，纯血鸿蒙对外部 `.hap` 要求绑定目标设备 UDID 签名后方可通过 `hdc` 安装，因此 Releases 仅提供 **纯净未签名安装包 `Clash-Via-v1.1.0-unsigned.hap`**。可任选以下 4 种方式安装：
 
-1. 在 [Releases](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases) 下载对应版本的未签名 HAP 安装包。
-2. 在设备上开启开发者模式和 USB 调试或无线调试，连接电脑。
-3. 使用可信的鸿蒙签名工具，选择目标设备与 HAP 文件，按工具提示完成签名和安装。
+### 方式一：使用开源软件一键签名安装（推荐普通用户）
+适合不安装 DevEco Studio 的用户，通过开源鸿蒙侧载签名工具完成一键签名与安装：
+1. 从 [Releases v1.1.0](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.1.0) 下载 `Clash-Via-v1.1.0-unsigned.hap`；
+2. 设备开启 **开发者模式** 与 **USB 调试 / 无线调试**，连接到电脑；
+3. 下载社区开源一键签名安装工具（如 GitHub 搜索支持 HarmonyOS NEXT 的开源 **Install-HAP / 鸿蒙自签名安装器** 或 `hap-sign-tool` 图形封装工具），在工具内登录华为开发者账号并选择本地 `.hap`，即可自动完成 UDID 绑定、申请证书签名并一键 `hdc install` 到设备。
 
-### 方式二 · 使用 AI 编程助手安装
+### 方式二：让 AI 编程助手一键自动安装（推荐开发者/高效率）
+如果你正在使用具备终端操作能力的 AI 助手（如 **Antigravity、Cursor、Claude Code、Cline、Windsurf** 等）：
+1. 电脑安装好 **DevEco Studio**（确保自带 `hdc` 工具链，或至少一次通过 DevEco 登录账号生成过本机调试签名）；
+2. 设备开启 **无线调试**（记下 `<设备IP>:<端口>`）或插入 USB，在项目中用 AI 打开本仓库目录并发送指令即可一键完成编译、签名与安装：
+   ```text
+   请使用当前电脑上的 DevEco Studio SDK、hvigorw 和 hdc 工具链，连接我的鸿蒙设备 192.168.x.x:xxxxx，编译 Clash Via的 signed HAP 并执行 hdc install -r 安装到设备上，最后拉起应用验证。
+   ```
 
-电脑安装 DevEco Studio，配置 SDK 和调试签名。连接设备后，用具备终端操作能力的编程助手打开项目目录，发送以下指令，并将示例地址替换为实际设备地址。
+### 方式三：手动下载未签名 HAP 自签名并用 hdc 安装
+1. 前往 [Releases v1.1.0](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.1.0) 下载 `Clash-Via-v1.1.0-unsigned.hap` 及校验文件 `SHA256SUMS.txt`；
+2. 使用华为开发者账号在 [AppGallery Connect](https://developer.huawei.com/) 或 DevEco Studio 中为目标设备 UDID 签发调试证书与 Profile（`.p12` / `.cer` / `.p7b`），利用 `hap-sign-tool` 对 `.hap` 完成签名得到 `Clash-Via-v1.1.0-signed.hap`；
+3. 连接设备（USB 或无线 `hdc tconn <设备IP>:<端口>`）后运行安装：
+   ```bash
+   hdc install -r Clash-Via-v1.1.0-signed.hap
+   ```
 
-```text
-请使用本机 DevEco Studio SDK、Hvigor 和 hdc，连接鸿蒙设备 192.168.x.x:xxxxx，编译并签名当前项目，使用 hdc install -r 覆盖安装。安装后无需启动应用。
-```
-
-### 方式三 · 手动签名并使用 hdc 安装
-
-1. 在 [Releases](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases) 下载未签名 HAP 和对应的校验文件，核对文件校验值。
-2. 使用 DevEco Studio 或 AppGallery Connect 为目标设备准备签名证书和 Profile，通过 `hap-sign-tool` 完成签名。
-3. 通过 USB 或无线调试连接设备，将下方文件名替换为实际签名包名称后执行安装。
-
-```bash
-hdc install -r app-signed.hap
-```
-
-### 方式四 · 从源码编译运行
-
-克隆项目及对应版本的 Mihomo 源码。
-
-```bash
-git clone https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT.git
-cd Clash-NEXT-for-HarmonyOS-NEXT
-git clone --depth=1 --branch v1.19.35 https://github.com/MetaCubeX/mihomo.git core/mihomo
-```
-
-准备 Go 1.24 或更高版本，设置环境变量 `DEVECO_SDK_HOME`，在项目根目录使用 PowerShell 构建双架构静态库。
-
-```powershell
-.\core\scripts\build-core-ohos.ps1 -Arch all
-```
-
-使用 DevEco Studio 打开项目，在 `File → Project Structure → Signing Configs` 中登录华为账号并勾选 `Automatically generate signature`，选择 `entry` 模块并点击 Run。
+### 方式四：从源码通过 DevEco Studio 编译运行
+1. 克隆仓库并拉取对应版本的 `mihomo` 核心源码（重新编译 `.a` 静态库时需要 Go 1.24+）：
+   ```bash
+   git clone https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT.git
+   cd Clash-NEXT-for-HarmonyOS-NEXT
+   git clone --depth=1 --branch v1.19.35 https://github.com/MetaCubeX/mihomo.git core/mihomo
+   ```
+   首次从源码构建时，在 PowerShell 设置 `DEVECO_SDK_HOME` 后运行 `.\core\scripts\build-core-ohos.ps1 -Arch all`，生成双架构静态库。
+2. 使用 DevEco Studio 打开根目录，在 `File → Project Structure → Signing Configs` 登录华为账号并勾选 `Automatically generate signature`，点击右上角 **Run (`entry`)** 自动签名并部署到设备。
 
 ---
 
