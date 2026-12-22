@@ -1,4 +1,11 @@
 export type ThemeMode = 'system' | 'light' | 'dark';
+export type BackgroundMode = 'gradient' | 'default' | 'color' | 'image';
+export interface CustomAppRecord {
+  bundleName: string;
+  name: string;
+  developer: string;
+  iconUrl?: string;
+}
 export type LanguageMode = string;
 
 export interface LanguageOption {
@@ -15,9 +22,11 @@ export type ProxySortMode = 'default' | 'title' | 'delay';
 export type LogLevelFilter = 'all' | 'info' | 'warning' | 'error' | 'debug';
 
 export const APP_BUNDLE_NAME: string = 'com.hmcm.clashmeta';
-export const APP_VERSION_NAME: string = '1.1.0';
+export const APP_VERSION_NAME: string = '1.1.1';
 export const MIHOMO_CORE_VERSION: string = 'mihomo v1.19.35 (af0c8cd6)';
 export const DEFAULT_TRANSPARENCY: number = 40;
+export const DEFAULT_BACKGROUND_LIGHT_COLOR: string = '#E7EBF2';
+export const DEFAULT_BACKGROUND_DARK_COLOR: string = '#080C13';
 export const DEFAULT_CONTROLLER_PORT: number = 19090;
 export const DEFAULT_TEST_URL: string = 'https://www.gstatic.com/generate_204';
 export const FONT_SCALE_STEPS: number[] = [0.85, 0.92, 1.0, 1.08, 1.16, 1.25];
@@ -121,6 +130,7 @@ export interface ThemePalette {
   bgPage: string;
   bgRail: string;
   bgFloating: string;
+  bgMenu: string;
   bgCard: string;
   bgElevated: string;
   bgInput: string;
@@ -162,20 +172,21 @@ export interface ThemePalette {
 export const LIGHT_PALETTE: ThemePalette = {
   liquid: true,
   bgFloating: '#DCFFFFFF',
+  bgMenu: '#DAFFFFFF',
   isDark: false,
-  bgPage: '#F4F6FA',
+  bgPage: '#F1F3F5',
   bgRail: '#70FFFFFF',
   bgCard: '#94FFFFFF',
   bgElevated: '#8CFFFFFF',
-  bgInput: '#EEF1F6',
-  bgChip: '#EEF2F7',
+  bgInput: '#EDEFF2',
+  bgChip: '#ECEFF3',
   bgChipHover: '#E2E8F0',
   bgChipActive: '#7BAACEFF',
   bgChipActiveHover: '#DCE8FF',
   bgHover: '#F1F5F9',
   bgPressed: '#D5DCE8',
   bgAccentHover: '#1E54D4',
-  bgAccentPressed: '#1D4ED8',
+  bgAccentPressed: '#1456C8',
   bgDangerHover: '#C81E1E',
   bgDangerPressed: '#B91C1C',
   bgDangerSoftHover: '#FEE2E2',
@@ -184,42 +195,43 @@ export const LIGHT_PALETTE: ThemePalette = {
   bgSuccessSoft: '#E6F9F0',
   bgWarningSoft: '#FEF3C7',
   bgDangerSoft: '#FEE2E2',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#586C85',
+  textPrimary: '#18212D',
+  textSecondary: '#485362',
+  textMuted: '#616D7E',
   textOnAccent: '#FFFFFF',
-  accent: '#2563EB',
+  accent: '#0967D9',
   accentSoft: '#DBEAFE',
-  success: '#10B981',
+  success: '#00866D',
   warning: '#D97706',
   danger: '#DC2626',
   border: '#E2E8F0',
   borderHover: '#CBD5E1',
   borderActive: '#93C5FD',
-  divider: '#1A365E92',
-  heroStart: '#1D4ED8',
-  heroEnd: '#0EA5E9',
-  heroIdleStart: '#334155',
-  heroIdleEnd: '#1E293B'
+  divider: '#18253145',
+  heroStart: '#1456C8',
+  heroEnd: '#007C90',
+  heroIdleStart: '#324962',
+  heroIdleEnd: '#1B304F'
 };
 
 export const DARK_PALETTE: ThemePalette = {
   liquid: true,
   bgFloating: '#DC19263A',
+  bgMenu: '#DA171B22',
   isDark: true,
-  bgPage: '#0D1117',
+  bgPage: '#101216',
   bgRail: '#78132034',
   bgCard: '#A3213045',
   bgElevated: '#8631455D',
-  bgInput: '#212733',
-  bgChip: '#212834',
+  bgInput: '#292D34',
+  bgChip: '#282D35',
   bgChipHover: '#2B3342',
   bgChipActive: '#86426195',
   bgChipActiveHover: '#203B6B',
   bgHover: '#1F2633',
   bgPressed: '#343D4F',
   bgAccentHover: '#2F70E4',
-  bgAccentPressed: '#2563EB',
+  bgAccentPressed: '#0967D9',
   bgDangerHover: '#E03B3B',
   bgDangerPressed: '#DC2626',
   bgDangerSoftHover: '#38161A',
@@ -232,19 +244,19 @@ export const DARK_PALETTE: ThemePalette = {
   textSecondary: '#9BA6B8',
   textMuted: '#A0B3CC',
   textOnAccent: '#FFFFFF',
-  accent: '#3B82F6',
+  accent: '#4385EF',
   accentSoft: '#1E3A6E',
   success: '#34D399',
   warning: '#FBBF24',
   danger: '#F87171',
   border: '#262E3B',
   borderHover: '#384357',
-  borderActive: '#3B82F6',
-  divider: '#25BCDAFF',
-  heroStart: '#1E40AF',
-  heroEnd: '#0284C7',
-  heroIdleStart: '#1E2430',
-  heroIdleEnd: '#141922'
+  borderActive: '#4385EF',
+  divider: '#22FFFFFF',
+  heroStart: '#143E86',
+  heroEnd: '#01625F',
+  heroIdleStart: '#233345',
+  heroIdleEnd: '#181F2F'
 };
 
 export interface ProfileItem {
@@ -347,7 +359,14 @@ export interface RuntimeVpnState {
 
 export class AppPreferences {
   themeMode: ThemeMode = 'system';
+  // Retained only to migrate v1.1.0 and older preferences.
   colorfulBackground: boolean = true;
+  backgroundLightMode: BackgroundMode = 'gradient';
+  backgroundDarkMode: BackgroundMode = 'gradient';
+  backgroundLightColor: string = DEFAULT_BACKGROUND_LIGHT_COLOR;
+  backgroundDarkColor: string = DEFAULT_BACKGROUND_DARK_COLOR;
+  backgroundLightImage: string = '';
+  backgroundDarkImage: string = '';
   liquidGlass: boolean = true;
   transparency: number = DEFAULT_TRANSPARENCY;
   languageMode: LanguageMode = 'system';
@@ -368,6 +387,12 @@ export class AppPreferences {
     const c = new AppPreferences();
     c.themeMode = this.themeMode;
     c.colorfulBackground = this.colorfulBackground;
+    c.backgroundLightMode = this.backgroundLightMode;
+    c.backgroundDarkMode = this.backgroundDarkMode;
+    c.backgroundLightColor = this.backgroundLightColor;
+    c.backgroundDarkColor = this.backgroundDarkColor;
+    c.backgroundLightImage = this.backgroundLightImage;
+    c.backgroundDarkImage = this.backgroundDarkImage;
     c.liquidGlass = this.liquidGlass;
     c.transparency = this.transparency;
     c.languageMode = this.languageMode;
@@ -398,6 +423,7 @@ export class NetworkSettings {
   accessControlMode: AccessControlMode = 'acceptAll';
   accessControlPackages: string[] = [];
   customPackages: string[] = [];
+  customAppRecords: CustomAppRecord[] = [];
 
   clone(): NetworkSettings {
     const c = new NetworkSettings();
@@ -411,6 +437,10 @@ export class NetworkSettings {
     c.accessControlMode = this.accessControlMode;
     c.accessControlPackages = this.accessControlPackages.slice();
     c.customPackages = this.customPackages.slice();
+    c.customAppRecords = this.customAppRecords.map((item: CustomAppRecord): CustomAppRecord => {
+      return { bundleName: item.bundleName, name: item.name, developer: item.developer,
+        iconUrl: item.iconUrl ?? '' };
+    });
     return c;
   }
 }

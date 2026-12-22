@@ -1,4 +1,5 @@
-import { GlassSurface } from './Glass';
+import { SectionPicker } from './SlidingSelection';
+import { SearchField } from './Glass';
 ﻿import {
   AppLocaleStrings,
   ConnectionItem,
@@ -12,6 +13,7 @@ import { copyToClipboard } from '../utils/FileHelper';
 
 @Component
 export struct LogsView {
+  @Consume dockInset: number;
   @Prop isRunning: boolean = false;
   @Prop logs: LogEntry[] = [];
   @Prop connections: ConnectionItem[] = [];
@@ -26,11 +28,12 @@ export struct LogsView {
   onCloseAllConnections: () => void = () => {};
   onRefreshConnections: () => void = () => {};
 
-  @State private subTab: 'logs' | 'connections' = 'logs';
+  @Link subTab: 'logs' | 'connections';
   @State private levelFilter: LogLevelFilter = 'all';
-  @State private searchQuery: string = '';
+  @Link searchQuery: string;
   @State private pressedKey: string = '';
   @State private hoveredKey: string = '';
+  @State private compactActions: boolean = true;
   @State private contentHeightVp: number = 0;
 
   private touchStartX: number = 0;
@@ -165,87 +168,39 @@ export struct LogsView {
   build() {
     Column({ space: 8 }) {
       Row({ space: 10 }) {
-        Row({ space: 4 }) {
-          Row() {
-            Text(this.strings.logsTabLogs)
-              .fontSize(this.sz(13.5))
-              .fontWeight(this.subTab === 'logs' ? 600 : FontWeight.Medium)
-              .fontColor(this.subTab === 'logs' ? this.palette.textPrimary : this.palette.textMuted)
-          }
-          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-          .borderRadius(10)
-          .backgroundColor(
-            this.resolveBg(
-              'tab_logs',
-              this.subTab === 'logs' ? this.palette.bgCard : Color.Transparent,
-              this.palette.bgHover,
-              this.palette.bgPressed
-            )
-          )
-          .hoverEffect(HoverEffect.None)
-          .onHover((isHover: boolean) => {
-            this.handleHover('tab_logs', isHover);
-          })
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('tab_logs', ev);
-          })
-          .onClick(() => {
-            this.subTab = 'logs';
-          })
-
-          Row() {
-            Text(`${this.strings.logsTabConnections} (${this.connections.length})`)
-              .fontSize(this.sz(13.5))
-              .fontWeight(this.subTab === 'connections' ? 600 : FontWeight.Medium)
-              .fontColor(this.subTab === 'connections' ? this.palette.textPrimary : this.palette.textMuted)
-          }
-          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-          .borderRadius(10)
-          .backgroundColor(
-            this.resolveBg(
-              'tab_conns',
-              this.subTab === 'connections' ? this.palette.bgCard : Color.Transparent,
-              this.palette.bgHover,
-              this.palette.bgPressed
-            )
-          )
-          .hoverEffect(HoverEffect.None)
-          .onHover((isHover: boolean) => {
-            this.handleHover('tab_conns', isHover);
-          })
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('tab_conns', ev);
-          })
-          .onClick(() => {
-            this.subTab = 'connections';
-            this.onRefreshConnections();
-          })
-        }
-        .padding(3)
-        .borderRadius(12)
-        .backgroundColor(this.palette.bgInput)
-
-        Blank()
+        Row() {
+          SectionPicker({
+            first: this.strings.logsTabLogs, second: this.strings.logsTabConnections + ' (' + this.connections.length + ')',
+            selected: this.subTab === 'logs' ? 0 : 1, fontSize: this.sz(13), palette: this.palette,
+            onSelect: (index: number) => {
+              this.subTab = index === 0 ? 'logs' : 'connections';
+              if (index === 1) { this.onRefreshConnections(); }
+            }
+          }).width('100%').constraintSize({ maxWidth: 280 })
+        }.layoutWeight(1)
 
         if (this.subTab === 'logs') {
-          Button(this.logsPaused ? this.strings.resumeLogs : this.strings.pauseLogs)
-            .height(34)
-            .fontSize(this.sz(12.5))
-            .fontColor(this.logsPaused ? '#FFFFFF' : this.palette.textPrimary)
+          Button({ type: ButtonType.Normal }) {
+            if (this.compactActions) {
+              SymbolGlyph(this.logsPaused ? $r('sys.symbol.play') : $r('sys.symbol.pause')).fontSize(17).fontColor([this.logsPaused ? '#FFFFFF' : '#492F00'])
+            } else {
+              Text(this.logsPaused ? this.strings.resumeLogs : this.strings.pauseLogs).fontSize(this.sz(13)).fontWeight(600).fontColor(this.logsPaused ? '#FFFFFF' : '#492F00')
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+            .height(38)
+            .constraintSize({ minWidth: this.compactActions ? 38 : 64 })
+            .padding({ left: this.compactActions ? 8 : 16, right: this.compactActions ? 8 : 16 })
+            .accessibilityText(this.logsPaused ? this.strings.resumeLogs : this.strings.pauseLogs)
             .backgroundColor(
               this.resolveBg(
                 'btn_pause',
-                this.logsPaused ? this.palette.accent : this.palette.bgCard,
-                this.logsPaused ? this.palette.bgAccentHover : this.palette.bgHover,
-                this.logsPaused ? this.palette.bgAccentPressed : this.palette.bgPressed
+                this.logsPaused ? '#118653' : '#FFD052',
+                this.logsPaused ? '#0F784B' : '#F9C338',
+                this.logsPaused ? '#0A683F' : '#EAB120'
               )
             )
-            .border({
-              width: this.logsPaused ? 0 : 1,
-              color: this.hoveredKey === 'btn_pause' ? this.palette.borderHover : this.palette.border
-            })
             .borderRadius(10)
-            .stateEffect(false)
             .hoverEffect(HoverEffect.None)
             .onHover((isHover: boolean) => {
               this.handleHover('btn_pause', isHover);
@@ -257,15 +212,21 @@ export struct LogsView {
               this.onTogglePause();
             })
 
-          Button(this.strings.copyLogs)
-            .height(34)
-            .fontSize(this.sz(12.5))
-            .fontColor(this.palette.textPrimary)
-             .attributeModifier(new GlassSurface(this.palette, 'button',
-              this.resolveBg('btn_copy', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
-            .border({ width: 1, color: this.hoveredKey === 'btn_copy' ? this.palette.borderHover : this.palette.border })
+          Button({ type: ButtonType.Normal }) {
+            if (this.compactActions) {
+              SymbolGlyph($r('sys.symbol.doc_text_on_doc_text')).fontSize(17).fontColor([this.palette.accent])
+            } else {
+              Text(this.strings.copyLogs).fontSize(this.sz(13)).fontWeight(600).fontColor(this.palette.accent)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+            .height(38)
+            .constraintSize({ minWidth: this.compactActions ? 38 : 64 })
+            .padding({ left: this.compactActions ? 8 : 16, right: this.compactActions ? 8 : 16 })
+            .accessibilityText(this.strings.copyLogs)
+            .backgroundColor(this.resolveBg('btn_copy', this.palette.bgChipActive,
+              this.palette.bgChipActiveHover, this.palette.bgPressed))
             .borderRadius(10)
-            .stateEffect(false)
             .hoverEffect(HoverEffect.None)
             .onHover((isHover: boolean) => {
               this.handleHover('btn_copy', isHover);
@@ -283,15 +244,22 @@ export struct LogsView {
               copyToClipboard(lines.join('\n'), this.getUIContext(), this.strings.copiedToast);
             })
 
-          Button(this.strings.clearLogs)
-            .height(34)
-            .fontSize(this.sz(12.5))
-            .fontColor(this.palette.danger)
+          Button({ type: ButtonType.Normal }) {
+            if (this.compactActions) {
+              SymbolGlyph($r('sys.symbol.trash')).fontSize(17).fontColor([this.palette.danger])
+            } else {
+              Text(this.strings.clearLogs).fontSize(this.sz(13)).fontWeight(600).fontColor(this.palette.danger)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+            .height(38)
+            .constraintSize({ minWidth: this.compactActions ? 38 : 64 })
+            .padding({ left: this.compactActions ? 8 : 16, right: this.compactActions ? 8 : 16 })
+            .accessibilityText(this.strings.clearLogs)
             .backgroundColor(
               this.resolveBg('btn_clear', this.palette.bgDangerSoft, this.palette.bgDangerSoftHover, this.palette.bgDangerSoftPressed)
             )
             .borderRadius(10)
-            .stateEffect(false)
             .hoverEffect(HoverEffect.None)
             .onHover((isHover: boolean) => {
               this.handleHover('btn_clear', isHover);
@@ -303,15 +271,15 @@ export struct LogsView {
               this.onClearLogs();
             })
         } else if (this.connections.length > 0) {
-          Button(this.strings.closeAllConnections)
-            .height(34)
+          Button(this.strings.closeAllConnections, { type: ButtonType.Normal })
+            .height(36)
+            .padding({ left: 10, right: 10 })
             .fontSize(this.sz(12.5))
             .fontColor(this.palette.danger)
             .backgroundColor(
               this.resolveBg('btn_close_all', this.palette.bgDangerSoft, this.palette.bgDangerSoftHover, this.palette.bgDangerSoftPressed)
             )
             .borderRadius(10)
-            .stateEffect(false)
             .hoverEffect(HoverEffect.None)
             .onHover((isHover: boolean) => {
               this.handleHover('btn_close_all', isHover);
@@ -328,18 +296,11 @@ export struct LogsView {
       .padding({ left: 16, right: 16, top: this.isCompactHeight() ? 6 : 12 })
 
       Column({ space: this.isCompactHeight() ? 6 : 8 }) {
-        TextInput({ placeholder: this.strings.searchLogsPlaceholder, text: this.searchQuery })
-          .height(this.isCompactHeight() ? 32 : 38)
-          .fontSize(this.sz(13.5))
-          .fontColor(this.palette.textPrimary)
-          .placeholderColor(this.palette.textMuted)
-          .backgroundColor(this.palette.bgCard)
-          .borderRadius(11)
-          .border({ width: 1, color: this.palette.border })
-          .padding({ left: 12, right: 12 })
-          .onChange((val: string) => {
-            this.searchQuery = val;
-          })
+        SearchField({
+          palette: this.palette, hint: this.strings.searchLogsPlaceholder, value: this.searchQuery,
+          textSize: this.sz(14), fieldHeight: this.isCompactHeight() ? 34 : 42,
+          onEdit: (value: string) => { this.searchQuery = value; }
+        })
 
         if (this.subTab === 'logs') {
           Scroll() {
@@ -432,15 +393,15 @@ export struct LogsView {
                 .width('100%')
                 .alignItems(VerticalAlign.Top)
                 .padding({ left: 12, right: 12, top: 9, bottom: 9 })
-                .borderRadius(12)
+                .borderRadius(17)
                 .backgroundColor(this.palette.bgCard)
-                .border({ width: 1, color: this.palette.border })
               }
             }, (entry: LogEntry) => `${entry.seq}`)
           }
           .layoutWeight(1)
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: 20 })
+          .padding({ left: 16, right: 16 })
+          .contentEndOffset(20 + this.dockInset)
           .scrollBar(BarState.Off)
         }
       } else {
@@ -498,11 +459,9 @@ export struct LogsView {
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
 
-                  Text('✕')
-                    .fontSize(this.sz(14))
-                    .fontColor(this.palette.danger)
+                  SymbolGlyph($r('sys.symbol.xmark')).fontSize(14).fontColor([this.palette.danger])
                     .padding(8)
-                    .borderRadius(10)
+                    .borderRadius(18)
                     .backgroundColor(
                       this.resolveBg(
                         `conn_close_${conn.id}`,
@@ -524,15 +483,15 @@ export struct LogsView {
                 }
                 .width('100%')
                 .padding(12)
-                .borderRadius(14)
+                .borderRadius(17)
                 .backgroundColor(this.palette.bgCard)
-                .border({ width: 1, color: this.palette.border })
               }
             }, (conn: ConnectionItem) => `${conn.id}_${conn.download}_${conn.upload}`)
           }
           .layoutWeight(1)
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: 20 })
+          .padding({ left: 16, right: 16 })
+          .contentEndOffset(20 + this.dockInset)
           .scrollBar(BarState.Off)
         }
       }
@@ -541,6 +500,7 @@ export struct LogsView {
     .height('100%')
     .constraintSize({ maxWidth: 1040 })
     .onAreaChange((_oldVal: Area, newVal: Area) => {
+      this.compactActions = Number(newVal.width) < 580;
       const h = Number(newVal.height);
       if (h > 0 && Math.abs(h - this.contentHeightVp) >= 4) {
         this.contentHeightVp = h;

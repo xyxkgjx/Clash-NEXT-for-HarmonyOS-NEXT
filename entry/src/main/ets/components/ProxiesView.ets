@@ -1,4 +1,5 @@
-import { GlassSurface, GlassMenu, MenuAnchor } from './Glass';
+import { SectionPicker } from './SlidingSelection';
+import { SearchField, GlassSurface, GlassMenu, MenuAnchor, settle } from './Glass';
 ﻿import {
   AppLocaleStrings,
   formatBytes,
@@ -24,6 +25,7 @@ interface NodeRowItem {
 
 @Component
 export struct ProxiesView {
+  @Consume dockInset: number;
   @Prop listLayout: boolean = false;
   onChangeLayout: (list: boolean) => void = () => {};
   @Consume sharedMenu: MenuAnchor;
@@ -304,139 +306,46 @@ export struct ProxiesView {
 
   @Builder
   buildSortMenu() {
-    Column({ space: 2 }) {
-      ForEach(['default', 'title', 'delay'], (m: string) => {
-        Row() {
-          Text(m === 'default' ? this.strings.sortDefault : (m === 'title' ? this.strings.sortName : this.strings.sortDelay))
-            .fontSize(this.sz(14))
-            .fontColor(this.palette.textPrimary)
-            .layoutWeight(1)
-          if (this.sortMode === m) {
-            Text('✓')
-              .fontSize(this.sz(14))
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.palette.accent)
-          }
-        }
-        .width('100%')
-        .height(40)
-        .padding({ left: 12, right: 12 })
-        .borderRadius(10)
-        .backgroundColor(
-          this.resolveBg(
-            `sort_${m}`,
-            this.sortMode === m ? this.palette.bgChipActive : Color.Transparent,
-            this.sortMode === m ? this.palette.bgChipActiveHover : this.palette.bgHover,
-            this.palette.bgPressed
-          )
-        )
-        .hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          this.handleHover(`sort_${m}`, isHover);
-        })
-        .onTouch((ev: TouchEvent) => {
-          this.handleTouch(`sort_${m}`, ev);
-        })
+    ForEach(['default', 'title', 'delay'], (m: string) => {
+      MenuItem({ content: m === 'default' ? this.strings.sortDefault : (m === 'title' ? this.strings.sortName : this.strings.sortDelay) })
+        .selected(this.sortMode === m)
+        .selectIcon(true)
+        .contentFontColor(this.sortMode === m ? this.palette.accent : this.palette.textPrimary)
         .onClick(() => {
           this.sharedMenu = new MenuAnchor();
           this.clearHover();
           this.onChangeSortMode(m as ProxySortMode);
         })
-      }, (m: string) => m)
-    }
-    .width('100%')
-    .padding(7)
-    .backgroundColor(Color.Transparent)
-    .borderRadius(14)
+    }, (m: string) => m)
   }
 
   @Builder
   buildTopHeader() {
     Column({ space: this.isCompactHeight() ? 6 : 10 }) {
       Row({ space: this.contentWidthVp < 450 ? 5 : 10 }) {
-        Row({ space: 4 }) {
-          Row() {
-            Text(this.strings.proxiesTabNodes)
-              .fontSize(this.sz(13.5)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontWeight(this.subTab === 'nodes' ? 600 : FontWeight.Medium)
-              .fontColor(this.subTab === 'nodes' ? this.palette.textPrimary : this.palette.textMuted)
-          }
-          .constraintSize({ maxWidth: '49%' })
-          .padding({ left: 8, right: 8, top: 7, bottom: 7 })
-          .borderRadius(10)
-          .backgroundColor(
-            this.resolveBg(
-              'tab_nodes',
-              this.subTab === 'nodes' ? this.palette.bgCard : Color.Transparent,
-              this.palette.bgHover,
-              this.palette.bgPressed
-            )
-          )
-          .hoverEffect(HoverEffect.None)
-          .onHover((isHover: boolean) => {
-            this.handleHover('tab_nodes', isHover);
-          })
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('tab_nodes', ev);
-          })
-          .onClick(() => {
-            this.subTab = 'nodes';
-          })
-
-          Row() {
-            Text(this.strings.proxiesTabProviders)
-              .fontSize(this.sz(13.5)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontWeight(this.subTab === 'providers' ? 600 : FontWeight.Medium)
-              .fontColor(this.subTab === 'providers' ? this.palette.textPrimary : this.palette.textMuted)
-          }
-          .constraintSize({ maxWidth: '49%' })
-          .padding({ left: 8, right: 8, top: 7, bottom: 7 })
-          .borderRadius(10)
-          .backgroundColor(
-            this.resolveBg(
-              'tab_providers',
-              this.subTab === 'providers' ? this.palette.bgCard : Color.Transparent,
-              this.palette.bgHover,
-              this.palette.bgPressed
-            )
-          )
-          .hoverEffect(HoverEffect.None)
-          .onHover((isHover: boolean) => {
-            this.handleHover('tab_providers', isHover);
-          })
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('tab_providers', ev);
-          })
-          .onClick(() => {
-            this.subTab = 'providers';
-          })
-        }
-        .constraintSize({ maxWidth: this.subTab === 'nodes' && this.isRunning ? '52%' : '100%' })
-        .padding(3)
-        .borderRadius(12)
-        .backgroundColor(this.palette.bgInput)
-
-        Blank()
+        Row() {
+          SectionPicker({
+            first: this.strings.proxiesTabNodes, second: this.strings.proxiesTabProviders,
+            selected: this.subTab === 'nodes' ? 0 : 1, fontSize: this.sz(13), palette: this.palette,
+            onSelect: (index: number) => { this.subTab = index === 0 ? 'nodes' : 'providers'; }
+          }).width('100%').constraintSize({ maxWidth: 280 })
+        }.layoutWeight(1)
 
         if (this.subTab === 'nodes' && this.isRunning && this.groups.length > 0) {
-          Text(this.listLayout ? '⊞' : '☷')
-            .fontSize(20).fontColor(this.palette.textPrimary).textAlign(TextAlign.Center)
-            .width(34).height(36).borderRadius(10)
-            .attributeModifier(new GlassSurface(this.palette, 'button'))
+          SymbolGlyph(this.listLayout ? $r('sys.symbol.square_grid_2x2') : $r('sys.symbol.list_bullet'))
+            .fontSize(18).fontColor([this.palette.textPrimary]).padding(9).borderRadius(18)
+            .attributeModifier(new GlassSurface(this.palette, 'control'))
             .accessibilityText(this.listLayout ? this.strings.extra['grid'] : this.strings.extra['list'])
             .onClick(() => this.onChangeLayout(!this.listLayout))
           Row() {
-            Text('⇅')
-              .fontSize(this.sz(15))
-              .fontColor(this.palette.textPrimary)
+            SymbolGlyph($r('sys.symbol.sort')).fontSize(18).fontColor([this.palette.textPrimary])
           }
           .width(36)
           .height(36)
           .justifyContent(FlexAlign.Center)
-          .borderRadius(10)
-          .attributeModifier(new GlassSurface(this.palette, 'button',
+          .borderRadius(18)
+          .attributeModifier(new GlassSurface(this.palette, 'control',
             this.resolveBg('btn_sort', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
-          .border({ width: 1, color: this.hoveredKey === 'btn_sort' ? this.palette.borderHover : this.palette.border })
           .hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean) => {
             this.handleHover('btn_sort', isHover);
@@ -466,7 +375,7 @@ export struct ProxiesView {
               if (this.testingGroupName.length > 0) {
                 LoadingProgress().width(15).height(15).color('#FFFFFF')
               } else {
-                Text('⚡').fontSize(this.sz(13)).fontColor('#FFFFFF')
+                SymbolGlyph($r('sys.symbol.bolt')).fontSize(15).fontColor(['#FFFFFF'])
               }
               if (this.contentWidthVp >= 450) {
                 Text(this.testingGroupName.length > 0 ? this.strings.testingDelay : this.strings.delayTestBtn)
@@ -481,9 +390,8 @@ export struct ProxiesView {
           .height(36)
           .constraintSize({ maxWidth: this.contentWidthVp < 450 ? 38 : '24%' })
           .accessibilityText(this.strings.delayTestBtn)
-          .borderRadius(10)
+          .borderRadius(18)
           .backgroundColor(this.resolveBg('btn_test_delay', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
-          .stateEffect(false)
           .enabled(this.testingGroupName.length === 0)
           .hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean) => {
@@ -511,11 +419,10 @@ export struct ProxiesView {
               .padding({ left: 12, right: 12 })
           }
           .height(36)
-          .borderRadius(10)
+          .borderRadius(18)
           .backgroundColor(
             this.resolveBg('btn_update_all_prov', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed)
           )
-          .stateEffect(false)
           .hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean) => {
             this.handleHover('btn_update_all_prov', isHover);
@@ -531,18 +438,11 @@ export struct ProxiesView {
       .width('100%')
 
       if (this.subTab === 'nodes' && this.isRunning && this.groups.length > 0) {
-        TextInput({ placeholder: this.strings.searchProxyPlaceholder, text: this.searchQuery })
-          .height(this.isCompactHeight() ? 32 : 40)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textPrimary)
-          .placeholderColor(this.palette.textMuted)
-          .backgroundColor(this.palette.bgCard)
-          .borderRadius(12)
-          .border({ width: 1, color: this.palette.border })
-          .padding({ left: 14, right: 14 })
-          .onChange((val: string) => {
-            this.searchQuery = val;
-          })
+        SearchField({
+          palette: this.palette, hint: this.strings.searchProxyPlaceholder, value: this.searchQuery,
+          textSize: this.sz(14), fieldHeight: this.isCompactHeight() ? 34 : 42,
+          onEdit: (value: string) => { this.searchQuery = value; }
+        })
       }
     }
     .width('100%')
@@ -650,7 +550,7 @@ export struct ProxiesView {
         if (this.testingGroupName === grp.name) {
           LoadingProgress().width(13).height(13).color(this.palette.accent)
         } else {
-          Text('⚡').fontSize(this.sz(12)).fontColor(this.palette.accent)
+          SymbolGlyph($r('sys.symbol.bolt')).fontSize(15).fontColor([this.palette.accent])
         }
         Text(this.testingGroupName === grp.name ? this.strings.testingDelay : this.strings.delayTestBtn)
           .fontSize(this.sz(12))
@@ -658,7 +558,7 @@ export struct ProxiesView {
           .fontColor(this.palette.accent)
       }
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-      .borderRadius(10)
+      .borderRadius(18)
       .attributeModifier(new GlassSurface(this.palette, 'button',
         this.resolveBg(`grp_test_${origIndex}`, this.palette.bgChipActive, this.palette.bgChipActiveHover, this.palette.bgPressed)))
       .hoverEffect(HoverEffect.None)
@@ -677,7 +577,7 @@ export struct ProxiesView {
     .width('100%')
     .padding({ top: 8, bottom: 8, left: 12, right: 10 })
     .borderRadius(15)
-    .attributeModifier(new GlassSurface(this.palette, 'sticky', this.palette.bgFloating))
+    .attributeModifier(new GlassSurface(this.palette, 'card', this.palette.bgFloating))
     .margin({ bottom: 6 })
   }
 
@@ -686,8 +586,7 @@ export struct ProxiesView {
     if (!this.isRunning) {
       Scroll() {
         Column({ space: 12 }) {
-          Text('🌐')
-            .fontSize(38)
+          SymbolGlyph($r('sys.symbol.wifi_router')).fontSize(this.sz(44)).fontColor([this.palette.accent])
           Text(this.strings.startVpnToManageProxies)
             .fontSize(this.sz(14.5))
             .fontColor(this.palette.textMuted)
@@ -752,7 +651,8 @@ export struct ProxiesView {
         .edgeEffect(EdgeEffect.Spring)
         .layoutWeight(1)
         .width('100%')
-        .padding({ left: 14, right: 14, bottom: 24 })
+        .padding({ left: 14, right: 14 })
+        .contentEndOffset(24 + this.dockInset)
         .onScrollIndex((start: number) => {
           if (this.isProgrammaticScroll) {
             return;
@@ -789,10 +689,7 @@ export struct ProxiesView {
           .layoutWeight(1)
 
         if (grp.now === node.name) {
-          Text('✓')
-            .fontSize(this.sz(12.5))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.palette.accent)
+          SymbolGlyph($r('sys.symbol.checkmark')).fontSize(14).fontColor([this.palette.accent])
         }
       }
       .width('100%')
@@ -861,8 +758,11 @@ export struct ProxiesView {
     .height(this.getNodeCardHeight())
     .justifyContent(FlexAlign.SpaceBetween)
     .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-    .borderRadius(13)
+    .borderRadius(18)
     .clip(true)
+    .scale({ x: this.pressedKey === 'node_' + grp.name + '_' + node.name ? 0.965 : 1,
+      y: this.pressedKey === 'node_' + grp.name + '_' + node.name ? 0.965 : 1 })
+    .animation({ duration: 260, curve: settle() })
     .backgroundColor(
       this.resolveBg(
         `node_${grp.name}_${node.name}`,
@@ -872,7 +772,7 @@ export struct ProxiesView {
       )
     )
     .border({
-      width: grp.now === node.name ? 1.5 : 1,
+      width: grp.now === node.name ? 1.5 : 0,
       color: grp.now === node.name
         ? this.palette.borderActive
         : (this.hoveredKey === `node_${grp.name}_${node.name}` ? this.palette.borderHover : this.palette.border)
@@ -956,10 +856,7 @@ export struct ProxiesView {
                   if (this.updatingProviderName === p.name) {
                     LoadingProgress().width(20).height(20).color(this.palette.accent)
                   } else {
-                    Text('↻')
-                      .fontSize(this.sz(18))
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(this.palette.accent)
+                    SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(17).fontColor([this.palette.accent])
                       .padding(6)
                       .borderRadius(8)
                       .backgroundColor(
@@ -1028,10 +925,7 @@ export struct ProxiesView {
                 if (this.updatingProviderName === rp.name) {
                   LoadingProgress().width(20).height(20).color(this.palette.accent)
                 } else {
-                  Text('↻')
-                    .fontSize(this.sz(18))
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.palette.accent)
+                  SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(17).fontColor([this.palette.accent])
                     .padding(6)
                     .borderRadius(8)
                     .backgroundColor(
@@ -1058,7 +952,7 @@ export struct ProxiesView {
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 4, bottom: 28 })
+        .padding({ left: 16, right: 16, top: 4, bottom: 28 + this.dockInset })
       }
       .layoutWeight(1)
       .width('100%')

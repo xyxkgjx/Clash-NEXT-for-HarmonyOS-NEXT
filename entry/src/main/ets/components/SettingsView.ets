@@ -1,10 +1,17 @@
 import { BackupPanel } from './BackupPanel';
-import { GlassSurface, GlassMenu, MenuAnchor } from './Glass';
+import { common } from '@kit.AbilityKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { SearchField, GlassSurface, GlassMenu, MenuAnchor, settle, layerTransition, NativeControl } from './Glass';
+import { SlidingSelection } from './SlidingSelection';
 ﻿import {
   AccessControlMode,
   APP_VERSION_NAME,
   AppLocaleStrings,
   AppPreferences,
+  BackgroundMode,
+  CustomAppRecord,
+  DEFAULT_BACKGROUND_DARK_COLOR,
+  DEFAULT_BACKGROUND_LIGHT_COLOR,
   CLASH_WIKI_URL,
   CMFA_GITHUB_URL,
   DEFAULT_TRANSPARENCY,
@@ -26,6 +33,16 @@ import { GlassSurface, GlassMenu, MenuAnchor } from './Glass';
 } from '../model/Types';
 import clashNative from 'libclash_napi.so';
 import { clashApiService } from '../services/ClashApiService';
+import {
+  backgroundImageUri,
+  BackgroundCropSelection,
+  BackgroundImageInfo,
+  deleteBackgroundImage,
+  inspectBackgroundImage,
+  normalizeBackgroundColor,
+  saveBackgroundImage
+} from '../services/BackgroundService';
+import { searchStoreApps, StoreSearchItem } from '../services/AppStoreSearchService';
 import { AppCatalogItem, AppCategory, detectInstalledApps, inferAppVisual } from '../model/AppCatalog';
 import {
   getBilingualLanguageLabel,
@@ -34,10 +51,135 @@ import {
 } from '../services/LocaleService';
 import { copyToClipboard, openExternalUrl, showToast } from '../utils/FileHelper';
 
+const BACKGROUND_MODES: BackgroundMode[] = ['gradient', 'default', 'color', 'image'];
+const BACKGROUND_LIGHT_SWATCHES: string[] = ['#E7EBF2', '#F7F8FA', '#E8F1FF', '#F1EAFE', '#E7F6EE', '#FFF1E2'];
+const BACKGROUND_DARK_SWATCHES: string[] = ['#080C13', '#111827', '#142033', '#1C1830', '#0D2428', '#2A1C17'];
+
+const CROP_HIT_MARGIN: number = 16;
+const CROP_MIN_SIZE: number = 0.1;
+
+interface CropPreviewRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// Keep the middle half available for moving even when the frame is very small.
+function cropEdge(point: number, length: number): number {
+  const inset = Math.min(CROP_HIT_MARGIN, length / 4);
+  if (point <= inset) { return -1; }
+  if (point >= length - inset) { return 1; }
+  return 0;
+}
+
+class CropDrag {
+  private origin: BackgroundCropSelection;
+  private imageWidth: number;
+  private imageHeight: number;
+  private edgeX: number;
+  private edgeY: number;
+
+  constructor(origin: BackgroundCropSelection, imageWidth: number, imageHeight: number, x: number, y: number) {
+    this.origin = origin;
+    this.imageWidth = imageWidth;
+    this.imageHeight = imageHeight;
+    this.edgeX = cropEdge(x, origin.width * imageWidth);
+    this.edgeY = cropEdge(y, origin.height * imageHeight);
+  }
+
+  // Pan offsets are cumulative. Always anchor the opposite edges to the initial selection.
+  selection(offsetX: number, offsetY: number): BackgroundCropSelection {
+    const dx = offsetX / this.imageWidth;
+    const dy = offsetY / this.imageHeight;
+    const start = this.origin;
+    let x = start.x;
+    let y = start.y;
+    let width = start.width;
+    let height = start.height;
+    if (this.edgeX === 0 && this.edgeY === 0) {
+      x = Math.max(0, Math.min(1 - width, x + dx));
+      y = Math.max(0, Math.min(1 - height, y + dy));
+    } else {
+      if (this.edgeX < 0) {
+        const right = x + width;
+        x = Math.max(0, Math.min(right - CROP_MIN_SIZE, x + dx));
+        width = right - x;
+      } else if (this.edgeX > 0) {
+        width = Math.max(CROP_MIN_SIZE, Math.min(1 - x, width + dx));
+      }
+      if (this.edgeY < 0) {
+        const bottom = y + height;
+        y = Math.max(0, Math.min(bottom - CROP_MIN_SIZE, y + dy));
+        height = bottom - y;
+      } else if (this.edgeY > 0) {
+        height = Math.max(CROP_MIN_SIZE, Math.min(1 - y, height + dy));
+      }
+    }
+    return { x: x, y: y, width: width, height: height };
+  }
+}
+
+interface HsvColorValue {
+  h: number;
+  s: number;
+  v: number;
+}
+
+function hexToHsv(hex: string): HsvColorValue {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, Math.max(g, b));
+  const min = Math.min(r, Math.min(g, b));
+  const delta = max - min;
+  let hue = 0;
+  if (delta > 0) {
+    if (max === r) {
+      hue = 60 * (((g - b) / delta) % 6);
+    } else if (max === g) {
+      hue = 60 * ((b - r) / delta + 2);
+    } else {
+      hue = 60 * ((r - g) / delta + 4);
+    }
+  }
+  if (hue < 0) { hue += 360; }
+  return {
+    h: Math.round(hue),
+    s: Math.round((max <= 0 ? 0 : delta / max) * 100),
+    v: Math.round(max * 100)
+  };
+}
+
+function hsvToHex(h: number, sPercent: number, vPercent: number): string {
+  const hue = ((h % 360) + 360) % 360;
+  const saturation = Math.max(0, Math.min(100, sPercent)) / 100;
+  const value = Math.max(0, Math.min(100, vPercent)) / 100;
+  const chroma = value * saturation;
+  const x = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const match = value - chroma;
+  let red = 0;
+  let green = 0;
+  let blue = 0;
+  if (hue < 60) { red = chroma; green = x; }
+  else if (hue < 120) { red = x; green = chroma; }
+  else if (hue < 180) { green = chroma; blue = x; }
+  else if (hue < 240) { green = x; blue = chroma; }
+  else if (hue < 300) { red = x; blue = chroma; }
+  else { red = chroma; blue = x; }
+  const hexPart = (channel: number): string => {
+    const numberValue = Math.round((channel + match) * 255);
+    const encoded = numberValue.toString(16).toUpperCase();
+    return encoded.length < 2 ? `0${encoded}` : encoded;
+  };
+  return `#${hexPart(red)}${hexPart(green)}${hexPart(blue)}`;
+}
+
 const APP_CATEGORY_LIST: AppCategory[] = [
   'installed',
   'selected',
   'custom',
+  'store',
   'browser',
   'social',
   'media',
@@ -62,11 +204,11 @@ struct SettingSwitchRow {
   build() {
     Row({ space: 12 }) {
       if (this.icon !== null) {
-        Image(this.icon).width(28).height(28)
+        Image(this.icon).width(32).height(32)
       }
       Column({ space: 3 }) {
         Text(this.title)
-          .fontSize(Math.round(15 * this.fontScale))
+          .fontSize(Math.round(16 * this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.isEnabled ? this.palette.textPrimary : this.palette.textMuted)
         if (this.desc.length > 0) {
@@ -79,11 +221,8 @@ struct SettingSwitchRow {
       .layoutWeight(1)
 
       Toggle({ type: ToggleType.Switch, isOn: this.isOn })
+        .attributeModifier(new NativeControl(this.palette.liquid))
         .selectedColor(this.palette.accent)
-        .switchStyle({
-          unselectedColor: this.palette.isDark ? '#596A80' : '#95A4B8',
-          pointColor: '#FFFFFF'
-        })
         .enabled(this.isEnabled)
         .opacity(this.isEnabled ? 1.0 : 0.45)
         .onChange((val: boolean) => {
@@ -91,7 +230,7 @@ struct SettingSwitchRow {
         })
     }
     .width('100%')
-    .constraintSize({ minHeight: 56 })
+    .constraintSize({ minHeight: 60 })
     .padding({ left: this.icon !== null ? 14 : 16, right: 16, top: 10, bottom: 10 })
     .onTouch((ev: TouchEvent) => { this.isHovered = ev.type === TouchType.Down; })
     .backgroundColor(this.isEnabled && this.isHovered ? this.palette.bgHover : Color.Transparent)
@@ -143,7 +282,7 @@ struct SettingValueRow {
   build() {
     Row({ space: 12 }) {
       Text(this.title)
-        .fontSize(Math.round(15 * this.fontScale))
+        .fontSize(Math.round(16 * this.fontScale))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.isEnabled ? this.palette.textPrimary : this.palette.textMuted)
         .layoutWeight(1)
@@ -156,9 +295,7 @@ struct SettingValueRow {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: '42%' })
 
-      Text('›')
-        .fontSize(19)
-        .fontColor(this.palette.textMuted)
+      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.palette.textMuted])
     }
     .width('100%')
     .constraintSize({ minHeight: 52 })
@@ -186,6 +323,38 @@ struct SettingValueRow {
 
 @Component
 export struct SettingsView {
+  @Consume dockInset: number;
+  @Consume dialogOwner: string;
+  @Consume @Watch('onDialogBack') dialogBack: number;
+
+  private syncDialog(): void {
+    if (this.editDialogField.length > 0 ||
+      this.selectDialogField.length > 0 ||
+      this.showResetModal ||
+      this.showResetMetaModal ||
+      this.showBgCrop ||
+      this.showAddAppModal) {
+      this.dialogOwner = 'settings';
+    } else if (this.dialogOwner === 'settings') {
+      this.dialogOwner = '';
+    }
+  }
+
+  private onDialogBack(): void {
+    if (this.dialogOwner === 'settings') { this.dismissDialog(); }
+  }
+
+  private dismissDialog(): void {
+    if (this.bgCropBusy) { return; }
+    if (this.showAddAppModal) { this.closeAddAppModal(); }
+    if (this.showBgCrop) { this.showBgCrop = false; this.bgCropUri = ''; }
+    this.showResetModal = false;
+    this.showResetMetaModal = false;
+    this.editDialogField = '';
+    this.selectDialogField = '';
+    this.clearHover();
+  }
+
   @Consume sharedMenu: MenuAnchor;
   @Link subPage: string;
 
@@ -217,17 +386,41 @@ export struct SettingsView {
   onViewAgreement: () => void = () => {};
 
   @State private newBundleInput: string = '';
+  @State private storeSearchQuery: string = '';
+  @State private storeSearchResults: StoreSearchItem[] = [];
+  @State private storeSearching: boolean = false;
+  @State private storeSearchMessage: string = '';
+  private storeSearchSeq: number = 0;
+  @State private backgroundTarget: string = 'light';
+  @State private backgroundTargetPreview: string = '';
+  @State private backgroundColorDraft: string = '';
+  @State private bgPickerHue: number = 210;
+  @State private bgPickerSaturation: number = 18;
+  @State private bgPickerValue: number = 92;
+  @State private bgPickerWidth: number = 0;
+  @State @Watch('syncDialog') private showAddAppModal: boolean = false;
+  @State @Watch('syncDialog') private showBgCrop: boolean = false;
+  @State private bgCropUri: string = '';
+  @State private bgCropBusy: boolean = false;
+  @State private bgCropSourceWidth: number = 1;
+  @State private bgCropSourceHeight: number = 1;
+  @State private bgCropViewWidth: number = 0;
+  @State private bgCropX: number = 0.08;
+  @State private bgCropY: number = 0.08;
+  @State private bgCropWidth: number = 0.84;
+  @State private bgCropHeight: number = 0.84;
+  private cropDrag: CropDrag | undefined = undefined;
   @State private appCatalog: AppCatalogItem[] = [];
   @State private appSearchQuery: string = '';
   @State private appCategory: AppCategory = 'installed';
   @State private langSearchQuery: string = '';
-  @State private showResetModal: boolean = false;
-  @State private showResetMetaModal: boolean = false;
-  @State private editDialogField: string = '';
+  @State @Watch('syncDialog') private showResetModal: boolean = false;
+  @State @Watch('syncDialog') private showResetMetaModal: boolean = false;
+  @State @Watch('syncDialog') private editDialogField: string = '';
   @State private editDialogTitle: string = '';
   @State private editDialogValue: string = '';
   @State private editDialogNumeric: boolean = false;
-  @State private selectDialogField: string = '';
+  @State @Watch('syncDialog') private selectDialogField: string = '';
   @State private selectDialogTitle: string = '';
   @State private selectDialogCurrent: string = '';
   @State private selectDialogOptions: Array<[string, string]> = [];
@@ -308,6 +501,7 @@ export struct SettingsView {
   }
 
   aboutToDisappear(): void {
+    if (this.dialogOwner === 'settings') { this.dialogOwner = ''; }
     this.stopSharingInfo();
   }
 
@@ -379,7 +573,7 @@ export struct SettingsView {
       }
       Text(this.sharingHint()).fontSize(this.sz(12)).lineHeight(this.sz(18)).fontColor(this.palette.textSecondary)
     }
-    .alignItems(HorizontalAlign.Start).width('93%').padding(12).borderRadius(12)
+    .alignItems(HorizontalAlign.Start).width('93%').padding(14).borderRadius(18)
     .backgroundColor(this.palette.isDark ? '#50112238' : '#62FFFFFF')
     .margin({ bottom: 12 })
     .onAppear(() => this.startSharingInfo())
@@ -390,12 +584,365 @@ export struct SettingsView {
     return Math.round(base * this.fontScale);
   }
 
+  private backgroundSummary(): string {
+    const light = this.getBackgroundModeLabel(this.prefs.backgroundLightMode);
+    const dark = this.getBackgroundModeLabel(this.prefs.backgroundDarkMode);
+    return `${this.strings.extra['bgLight']} · ${light}  /  ${this.strings.extra['bgDark']} · ${dark}`;
+  }
+
+  private getBackgroundModeLabel(mode: string): string {
+    if (mode === 'gradient') { return this.strings.extra['bgGradient']; }
+    if (mode === 'default') { return this.strings.extra['bgDefault']; }
+    if (mode === 'color') { return this.strings.extra['bgColor']; }
+    return this.strings.extra['bgImage'];
+  }
+
+  private getBackgroundModeIcon(mode: string): string {
+    if (mode === 'gradient') { return '◈'; }
+    if (mode === 'default') { return '□'; }
+    if (mode === 'color') { return '●'; }
+    return '▧';
+  }
+
+  private currentBackgroundMode(): BackgroundMode {
+    return this.backgroundTarget === 'dark' ? this.prefs.backgroundDarkMode : this.prefs.backgroundLightMode;
+  }
+
+  private currentBackgroundColor(): string {
+    return this.backgroundTarget === 'dark' ? this.prefs.backgroundDarkColor : this.prefs.backgroundLightColor;
+  }
+
+  private currentBackgroundImage(): string {
+    return this.backgroundTarget === 'dark' ? this.prefs.backgroundDarkImage : this.prefs.backgroundLightImage;
+  }
+
+  private activeBackgroundTarget(): string {
+    return this.backgroundTargetPreview.length > 0 ? this.backgroundTargetPreview : this.backgroundTarget;
+  }
+
+  private syncBackgroundPicker(raw: string): void {
+    const fallback = this.backgroundTarget === 'dark' ? DEFAULT_BACKGROUND_DARK_COLOR : DEFAULT_BACKGROUND_LIGHT_COLOR;
+    const color = normalizeBackgroundColor(raw, fallback);
+    const hsv = hexToHsv(color);
+    this.bgPickerHue = hsv.h;
+    this.bgPickerSaturation = hsv.s;
+    this.bgPickerValue = hsv.v;
+  }
+
+  private selectBackgroundTarget(target: string): void {
+    this.backgroundTarget = target === 'dark' ? 'dark' : 'light';
+    this.backgroundTargetPreview = '';
+    this.backgroundColorDraft = this.currentBackgroundColor();
+    this.syncBackgroundPicker(this.backgroundColorDraft);
+  }
+
+  private updateBackgroundPicker(apply: boolean): void {
+    const color = hsvToHex(this.bgPickerHue, this.bgPickerSaturation, this.bgPickerValue);
+    this.backgroundColorDraft = color;
+    if (apply) { this.applyBackgroundColor(color); }
+  }
+
+  private handleColorPickerTouch(event: TouchEvent): void {
+    const points = event.touches.length > 0 ? event.touches : event.changedTouches;
+    if (points.length === 0 || this.bgPickerWidth <= 0) { return; }
+    const touch = points[0];
+    const width = Math.max(1, this.bgPickerWidth);
+    const height = 148;
+    const x = Math.max(0, Math.min(width, touch.x));
+    const y = Math.max(0, Math.min(height, touch.y));
+    this.bgPickerSaturation = Math.round((x / width) * 100);
+    this.bgPickerValue = Math.round((1 - y / height) * 100);
+    this.updateBackgroundPicker(event.type === TouchType.Up);
+  }
+
+  private setBackgroundMode(mode: BackgroundMode): void {
+    if (mode === 'image' && this.currentBackgroundImage().length === 0) {
+      this.pickBackgroundImage();
+      return;
+    }
+    const next = this.prefs.clone();
+    if (this.backgroundTarget === 'dark') {
+      next.backgroundDarkMode = mode;
+    } else {
+      next.backgroundLightMode = mode;
+    }
+    this.onUpdatePrefs(next);
+    this.backgroundColorDraft = this.currentBackgroundColor();
+    this.syncBackgroundPicker(this.backgroundColorDraft);
+  }
+
+  private applyBackgroundColor(raw: string): void {
+    const fallback = this.currentBackgroundColor();
+    const color = normalizeBackgroundColor(raw, '');
+    if (color.length === 0) {
+      showToast(this.getUIContext(), this.strings.extra['bgInvalidColor']);
+      return;
+    }
+    const next = this.prefs.clone();
+    if (this.backgroundTarget === 'dark') {
+      next.backgroundDarkMode = 'color';
+      next.backgroundDarkColor = color;
+    } else {
+      next.backgroundLightMode = 'color';
+      next.backgroundLightColor = color;
+    }
+    this.backgroundColorDraft = color.length > 0 ? color : fallback;
+    this.syncBackgroundPicker(this.backgroundColorDraft);
+    this.onUpdatePrefs(next);
+  }
+
+  private async pickBackgroundImage(): Promise<void> {
+    try {
+      const options = new photoAccessHelper.PhotoSelectOptions();
+      options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
+      options.maxSelectNumber = 1;
+      const selected = await new photoAccessHelper.PhotoViewPicker().select(options);
+      if (!selected.photoUris || selected.photoUris.length === 0) { return; }
+      const uri = selected.photoUris[0];
+      const info: BackgroundImageInfo = await inspectBackgroundImage(uri);
+      this.bgCropUri = uri;
+      this.bgCropSourceWidth = info.width;
+      this.bgCropSourceHeight = info.height;
+      this.bgCropX = 0.08;
+      this.bgCropY = 0.08;
+      this.bgCropWidth = 0.84;
+      this.bgCropHeight = 0.84;
+      this.showBgCrop = true;
+    } catch (err) {
+      showToast(this.getUIContext(), this.strings.extra['bgPickFailed']);
+    }
+  }
+
+  private cropStageHeight(): number {
+    return Math.max(180, this.bgCropViewWidth * 0.62);
+  }
+
+  private cropImageRect(): CropPreviewRect {
+    const viewWidth = this.bgCropViewWidth;
+    const viewHeight = this.cropStageHeight();
+    if (viewWidth <= 0 || this.bgCropSourceWidth <= 0 || this.bgCropSourceHeight <= 0) {
+      return { x: 0, y: 0, width: 0, height: 0 };
+    }
+    const scale = Math.min(viewWidth / this.bgCropSourceWidth, viewHeight / this.bgCropSourceHeight);
+    const width = this.bgCropSourceWidth * scale;
+    const height = this.bgCropSourceHeight * scale;
+    return { x: (viewWidth - width) / 2, y: (viewHeight - height) / 2, width: width, height: height };
+  }
+
+  private cropFrameLeft(): number {
+    const rect = this.cropImageRect();
+    return rect.x + this.bgCropX * rect.width;
+  }
+
+  private cropFrameTop(): number {
+    const rect = this.cropImageRect();
+    return rect.y + this.bgCropY * rect.height;
+  }
+
+  private cropFrameWidth(): number {
+    return this.bgCropWidth * this.cropImageRect().width;
+  }
+
+  private cropFrameHeight(): number {
+    return this.bgCropHeight * this.cropImageRect().height;
+  }
+
+  private startCropDrag(event: GestureEvent): void {
+    this.cropDrag = undefined;
+    const finger = event.fingerList[0];
+    const rect = this.cropImageRect();
+    if (this.bgCropBusy || !finger || rect.width <= 0 || rect.height <= 0) { return; }
+    this.cropDrag = new CropDrag({
+      x: this.bgCropX, y: this.bgCropY, width: this.bgCropWidth, height: this.bgCropHeight
+    }, rect.width, rect.height, finger.localX - event.offsetX, finger.localY - event.offsetY);
+    this.updateCropDrag(event);
+  }
+
+  private updateCropDrag(event: GestureEvent): void {
+    if (this.bgCropBusy || !this.cropDrag) { return; }
+    const next = this.cropDrag.selection(event.offsetX, event.offsetY);
+    this.bgCropX = next.x;
+    this.bgCropY = next.y;
+    this.bgCropWidth = next.width;
+    this.bgCropHeight = next.height;
+  }
+
+  private changeCropWidth(percent: number): void {
+    this.bgCropWidth = Math.max(CROP_MIN_SIZE, Math.min(1, percent / 100));
+    this.bgCropX = Math.min(this.bgCropX, 1 - this.bgCropWidth);
+  }
+
+  private changeCropHeight(percent: number): void {
+    this.bgCropHeight = Math.max(CROP_MIN_SIZE, Math.min(1, percent / 100));
+    this.bgCropY = Math.min(this.bgCropY, 1 - this.bgCropHeight);
+  }
+
+  private async confirmBackgroundCrop(): Promise<void> {
+    if (this.bgCropBusy || this.bgCropUri.length === 0) { return; }
+    this.bgCropBusy = true;
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const target = this.backgroundTarget === 'dark' ? 'dark' : 'light';
+      const crop: BackgroundCropSelection = {
+        x: this.bgCropX, y: this.bgCropY, width: this.bgCropWidth, height: this.bgCropHeight
+      };
+      const saved = await saveBackgroundImage(context, this.bgCropUri, crop, target);
+      const next = this.prefs.clone();
+      let old = '';
+      if (target === 'dark') {
+        old = next.backgroundDarkImage;
+        next.backgroundDarkImage = saved;
+        next.backgroundDarkMode = 'image';
+      } else {
+        old = next.backgroundLightImage;
+        next.backgroundLightImage = saved;
+        next.backgroundLightMode = 'image';
+      }
+      this.onUpdatePrefs(next);
+      if (old.length > 0 && old !== saved) { deleteBackgroundImage(context, old); }
+      this.showBgCrop = false;
+      this.bgCropUri = '';
+      showToast(this.getUIContext(), this.strings.extra['bgSaved']);
+    } catch (err) {
+      showToast(this.getUIContext(), this.strings.extra['bgSaveFailed']);
+    } finally {
+      this.bgCropBusy = false;
+    }
+  }
+
+  private removeCurrentBackgroundImage(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const next = this.prefs.clone();
+    let old = '';
+    if (this.backgroundTarget === 'dark') {
+      old = next.backgroundDarkImage;
+      next.backgroundDarkImage = '';
+      if (next.backgroundDarkMode === 'image') { next.backgroundDarkMode = 'gradient'; }
+    } else {
+      old = next.backgroundLightImage;
+      next.backgroundLightImage = '';
+      if (next.backgroundLightMode === 'image') { next.backgroundLightMode = 'gradient'; }
+    }
+    this.onUpdatePrefs(next);
+    if (old.length > 0) { deleteBackgroundImage(context, old); }
+  }
+
+  private onStoreQueryChange(value: string): void {
+    this.storeSearchQuery = value;
+    if (this.storeSearching || this.storeSearchResults.length > 0 || this.storeSearchMessage.length > 0) {
+      this.storeSearchSeq++;
+      this.storeSearching = false;
+      this.storeSearchResults = [];
+      this.storeSearchMessage = '';
+    }
+  }
+
+  private async runStoreSearch(): Promise<void> {
+    const query = this.storeSearchQuery.trim();
+    const seq = ++this.storeSearchSeq;
+    if (query.length === 0) {
+      this.storeSearchResults = [];
+      this.storeSearchMessage = '';
+      this.storeSearching = false;
+      return;
+    }
+    this.storeSearching = true;
+    this.storeSearchMessage = '';
+    try {
+      const items = await searchStoreApps(query);
+      if (seq !== this.storeSearchSeq) { return; }
+      this.storeSearchResults = items;
+      this.storeSearchMessage = items.length === 0 ? this.strings.extra['storeEmpty'] : '';
+    } catch (err) {
+      if (seq !== this.storeSearchSeq) { return; }
+      this.storeSearchResults = [];
+      this.storeSearchMessage = this.strings.extra['storeFailed'];
+    } finally {
+      if (seq === this.storeSearchSeq) { this.storeSearching = false; }
+    }
+  }
+
+  private addStoreApp(item: StoreSearchItem): void {
+    if (this.isBundleSelected(item.bundleName)) { return; }
+    const next = this.netSettings.clone();
+    let inCatalog = false;
+    for (let i = 0; i < this.appCatalog.length; i++) {
+      if (this.appCatalog[i].bundleName === item.bundleName) {
+        inCatalog = true;
+        break;
+      }
+    }
+    if (!inCatalog && next.customPackages.indexOf(item.bundleName) < 0) {
+      next.customPackages.push(item.bundleName);
+    }
+    let found = false;
+    for (let i = 0; i < next.customAppRecords.length; i++) {
+      if (next.customAppRecords[i].bundleName === item.bundleName) {
+        next.customAppRecords[i] = {
+          bundleName: item.bundleName,
+          name: item.name,
+          developer: item.developer,
+          iconUrl: item.iconUrl
+        };
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      const record: CustomAppRecord = {
+        bundleName: item.bundleName,
+        name: item.name,
+        developer: item.developer,
+        iconUrl: item.iconUrl
+      };
+      next.customAppRecords.push(record);
+    }
+    if (next.accessControlPackages.indexOf(item.bundleName) < 0) {
+      next.accessControlPackages.push(item.bundleName);
+    }
+    this.onUpdateNetwork(next);
+    // Keep the next tap and the row label in sync before the parent renders again.
+    this.netSettings = next;
+    this.appCategory = 'store';
+  }
+
+  private customAppLabel(pkg: string): string {
+    for (let i = 0; i < this.netSettings.customAppRecords.length; i++) {
+      const item = this.netSettings.customAppRecords[i];
+      if (item.bundleName === pkg && item.name.length > 0) { return item.name; }
+    }
+    return this.strings.customAppLabel;
+  }
+
+  private customAppDeveloper(pkg: string): string {
+    for (let i = 0; i < this.netSettings.customAppRecords.length; i++) {
+      const item = this.netSettings.customAppRecords[i];
+      if (item.bundleName === pkg && item.developer.length > 0) { return item.developer; }
+    }
+    return pkg;
+  }
+
+  private customAppIcon(pkg: string): string {
+    for (let i = 0; i < this.netSettings.customAppRecords.length; i++) {
+      const item = this.netSettings.customAppRecords[i];
+      const iconUrl = item.iconUrl ?? '';
+      if (item.bundleName === pkg && iconUrl.length > 0) { return iconUrl; }
+    }
+    return '';
+  }
+
   private openSub(page: string): void {
     this.clearHover();
     if (page === 'access_control') {
       this.appCatalog = detectInstalledApps();
     }
-    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+    if (page === 'background') {
+      this.backgroundTarget = this.palette.isDark ? 'dark' : 'light';
+      this.backgroundTargetPreview = '';
+      this.backgroundColorDraft = this.currentBackgroundColor();
+      this.syncBackgroundPicker(this.backgroundColorDraft);
+    }
+    this.getUIContext().animateTo({ duration: 310, curve: settle() }, () => {
       this.subPage = page;
     });
   }
@@ -415,10 +962,10 @@ export struct SettingsView {
     this.onUpdateNetwork(next);
   }
 
-  private addCustomBundle(pkgRaw: string): void {
+  private addCustomBundle(pkgRaw: string): boolean {
     const pkg = pkgRaw.trim();
     if (pkg.length === 0) {
-      return;
+      return false;
     }
     const next = this.netSettings.clone();
     let inCatalog = false;
@@ -436,6 +983,7 @@ export struct SettingsView {
     }
     this.onUpdateNetwork(next);
     this.newBundleInput = '';
+    return true;
   }
 
   private removeCustomBundle(pkg: string): void {
@@ -448,31 +996,56 @@ export struct SettingsView {
     if (aIdx >= 0) {
       next.accessControlPackages.splice(aIdx, 1);
     }
+    for (let i = next.customAppRecords.length - 1; i >= 0; i--) {
+      if (next.customAppRecords[i].bundleName === pkg) { next.customAppRecords.splice(i, 1); }
+    }
     this.onUpdateNetwork(next);
   }
 
-  private getAllCustomBundles(): string[] {
-    const catalogBundles: Record<string, boolean> = {};
+  private isCatalogBundle(pkg: string): boolean {
     for (let i = 0; i < this.appCatalog.length; i++) {
-      catalogBundles[this.appCatalog[i].bundleName] = true;
+      if (this.appCatalog[i].bundleName === pkg) { return true; }
     }
+    return false;
+  }
+
+  private isStoreBundle(pkg: string): boolean {
+    return this.customAppIcon(pkg).length > 0;
+  }
+
+  private getAllCustomBundles(): string[] {
     const out: string[] = [];
     for (let i = 0; i < this.netSettings.customPackages.length; i++) {
       const pkg = this.netSettings.customPackages[i];
-      if (!catalogBundles[pkg] && out.indexOf(pkg) < 0) {
+      if (!this.isCatalogBundle(pkg) && !this.isStoreBundle(pkg) && out.indexOf(pkg) < 0) {
         out.push(pkg);
       }
     }
     for (let i = 0; i < this.netSettings.accessControlPackages.length; i++) {
       const pkg = this.netSettings.accessControlPackages[i];
-      if (!catalogBundles[pkg] && out.indexOf(pkg) < 0) {
+      if (!this.isCatalogBundle(pkg) && !this.isStoreBundle(pkg) && out.indexOf(pkg) < 0) {
         out.push(pkg);
       }
     }
     return out;
   }
 
+  private getStoreBundles(): string[] {
+    const q = this.appSearchQuery.trim().toLowerCase();
+    const out: string[] = [];
+    for (let i = 0; i < this.netSettings.customAppRecords.length; i++) {
+      const item = this.netSettings.customAppRecords[i];
+      if ((item.iconUrl ?? '').length === 0 || out.indexOf(item.bundleName) >= 0) { continue; }
+      const nameMatch = item.name.toLowerCase().indexOf(q) >= 0 ||
+        item.developer.toLowerCase().indexOf(q) >= 0;
+      const pkgMatch = item.bundleName.toLowerCase().indexOf(q) >= 0;
+      if (q.length === 0 || nameMatch || pkgMatch) { out.push(item.bundleName); }
+    }
+    return out;
+  }
+
   private getCustomBundles(): string[] {
+    if (this.appCategory === 'store') { return this.getStoreBundles(); }
     const allCustom = this.getAllCustomBundles();
     const q = this.appSearchQuery.trim().toLowerCase();
     const out: string[] = [];
@@ -482,6 +1055,15 @@ export struct SettingsView {
         continue;
       }
       if (q.length === 0 || pkg.toLowerCase().indexOf(q) >= 0) {
+        out.push(pkg);
+      }
+    }
+    if (this.appCategory === 'all' || this.appCategory === 'selected' || this.appCategory === 'installed') {
+      const stores = this.getStoreBundles();
+      for (let i = 0; i < stores.length; i++) {
+        const pkg = stores[i];
+        if (this.isCatalogBundle(pkg) || out.indexOf(pkg) >= 0) { continue; }
+        if (this.appCategory === 'selected' && !this.isBundleSelected(pkg)) { continue; }
         out.push(pkg);
       }
     }
@@ -535,7 +1117,7 @@ export struct SettingsView {
   private goBack(): void {
     if (this.subPage === 'access_control') {
       this.openSub('network');
-    } else if (this.subPage === 'language') {
+    } else if (this.subPage === 'language' || this.subPage === 'background') {
       this.openSub('app');
     } else if (this.subPage.length > 0) {
       this.openSub('');
@@ -544,6 +1126,7 @@ export struct SettingsView {
 
   private getHeaderTitle(): string {
     if (this.subPage === 'app') { return this.strings.extra['appearance']; }
+    if (this.subPage === 'background') { return this.strings.extra['bgPage']; }
     if (this.subPage === 'language') { return this.strings.language; }
     if (this.subPage === 'network') { return this.strings.settingsNetwork; }
     if (this.subPage === 'access_control') { return this.strings.accessControlPackages; }
@@ -558,6 +1141,7 @@ export struct SettingsView {
     if (cat === 'installed') { return this.strings.tabInstalled; }
     if (cat === 'selected') { return `${this.strings.tabSelected} (${this.netSettings.accessControlPackages.length})`; }
     if (cat === 'custom') { return `${this.strings.tabCustom} (${this.getAllCustomBundles().length})`; }
+    if (cat === 'store') { return `${this.strings.extra['tabStore']} (${this.getStoreBundles().length})`; }
     if (cat === 'browser') { return this.strings.tabBrowsers; }
     if (cat === 'social') { return this.strings.tabSocial; }
     if (cat === 'media') { return this.strings.tabMedia; }
@@ -821,11 +1405,11 @@ export struct SettingsView {
       if (typeof icon === 'string') {
         Text(icon).fontSize(this.sz(17)).width(28).textAlign(TextAlign.Center)
       } else {
-        Image(icon).width(28).height(28)
+        Image(icon).width(32).height(32)
       }
       Column({ space: 2 }) {
         Text(title)
-          .fontSize(this.sz(15))
+          .fontSize(this.sz(16))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.palette.textPrimary)
         if (summary.length > 0) {
@@ -847,15 +1431,15 @@ export struct SettingsView {
           .backgroundColor(this.palette.danger)
       }
 
-      Text('›')
-        .fontSize(20)
-        .fontColor(this.palette.textMuted)
+      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.palette.textMuted])
     }
     .width('100%')
-    .constraintSize({ minHeight: 56 })
+    .constraintSize({ minHeight: 60 })
     .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .scale({ x: this.pressedKey === key ? 0.985 : 1, y: this.pressedKey === key ? 0.985 : 1 })
+    .animation({ duration: 270, curve: settle() })
     .backgroundColor(this.resolveBg(key, Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-    .borderRadius(15).hoverEffect(HoverEffect.None)
+    .borderRadius(18).hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.handleHover(key, isHover);
     })
@@ -869,36 +1453,11 @@ export struct SettingsView {
 
   @Builder
   buildThemeMenu() {
-    Column({ space: 2 }) {
-      ForEach(['system', 'light', 'dark'], (m: string) => {
-        Row() {
-          Text(m === 'system' ? this.strings.themeSystem : (m === 'light' ? this.strings.themeLight : this.strings.themeDark))
-            .fontSize(this.sz(14))
-            .fontColor(this.palette.textPrimary)
-            .layoutWeight(1)
-          if (this.prefs.themeMode === m) {
-            Text('✓').fontSize(this.sz(14)).fontWeight(FontWeight.Bold).fontColor(this.palette.accent)
-          }
-        }
-        .width('100%')
-        .height(40)
-        .padding({ left: 12, right: 12 })
-        .borderRadius(10)
-        .backgroundColor(
-          this.resolveBg(
-            `menu_theme_${m}`,
-            this.prefs.themeMode === m ? this.palette.bgChipActive : Color.Transparent,
-            this.prefs.themeMode === m ? this.palette.bgChipActiveHover : this.palette.bgHover,
-            this.palette.bgPressed
-          )
-        )
-        .borderRadius(15).hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          this.handleHover(`menu_theme_${m}`, isHover);
-        })
-        .onTouch((ev: TouchEvent) => {
-          this.handleTouch(`menu_theme_${m}`, ev);
-        })
+    ForEach(['system', 'light', 'dark'], (m: string) => {
+      MenuItem({ content: m === 'system' ? this.strings.themeSystem : (m === 'light' ? this.strings.themeLight : this.strings.themeDark) })
+        .selected(this.prefs.themeMode === m)
+        .selectIcon(true)
+        .contentFontColor(this.prefs.themeMode === m ? this.palette.accent : this.palette.textPrimary)
         .onClick(() => {
           this.sharedMenu = new MenuAnchor();
           this.clearHover();
@@ -906,46 +1465,16 @@ export struct SettingsView {
           next.themeMode = m as ThemeMode;
           this.onUpdatePrefs(next);
         })
-      }, (m: string) => m)
-    }
-    .width('100%')
-    .padding(7)
-    .backgroundColor(Color.Transparent)
-    .borderRadius(14)
+    }, (m: string) => m)
   }
 
   @Builder
   buildStackMenu() {
-    Column({ space: 2 }) {
-      ForEach(['mips', 'gvisor', 'mixed', 'system'], (s: string) => {
-        Row() {
-          Text(s === 'mips' ? 'Mips' : (s === 'gvisor' ? 'gVisor' : (s === 'mixed' ? 'Mixed' : 'System')))
-            .fontSize(this.sz(14))
-            .fontColor(this.palette.textPrimary)
-            .layoutWeight(1)
-          if (this.netSettings.stackMode === s) {
-            Text('✓').fontSize(this.sz(14)).fontWeight(FontWeight.Bold).fontColor(this.palette.accent)
-          }
-        }
-        .width('100%')
-        .height(40)
-        .padding({ left: 12, right: 12 })
-        .borderRadius(10)
-        .backgroundColor(
-          this.resolveBg(
-            `menu_stack_${s}`,
-            this.netSettings.stackMode === s ? this.palette.bgChipActive : Color.Transparent,
-            this.netSettings.stackMode === s ? this.palette.bgChipActiveHover : this.palette.bgHover,
-            this.palette.bgPressed
-          )
-        )
-        .borderRadius(15).hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          this.handleHover(`menu_stack_${s}`, isHover);
-        })
-        .onTouch((ev: TouchEvent) => {
-          this.handleTouch(`menu_stack_${s}`, ev);
-        })
+    ForEach(['mips', 'gvisor', 'mixed', 'system'], (s: string) => {
+      MenuItem({ content: s === 'mips' ? 'Mips' : (s === 'gvisor' ? 'gVisor' : (s === 'mixed' ? 'Mixed' : 'System')) })
+        .selected(this.netSettings.stackMode === s)
+        .selectIcon(true)
+        .contentFontColor(this.netSettings.stackMode === s ? this.palette.accent : this.palette.textPrimary)
         .onClick(() => {
           this.sharedMenu = new MenuAnchor();
           this.clearHover();
@@ -953,59 +1482,30 @@ export struct SettingsView {
           next.stackMode = s as TunStackMode;
           this.onUpdateNetwork(next);
         })
-      }, (s: string) => s)
-    }
-    .width('100%')
-    .padding(7)
-    .backgroundColor(Color.Transparent)
-    .borderRadius(14)
+    }, (s: string) => s)
   }
 
   @Builder
   buildAccessModeMenu() {
-    Column({ space: 2 }) {
-      ForEach(['acceptAll', 'acceptSelected', 'denySelected'], (m: string) => {
-        Row() {
-          Text(m === 'acceptAll' ? this.strings.accessAcceptAll : (m === 'acceptSelected' ? this.strings.accessAcceptSelected : this.strings.accessDenySelected))
-            .fontSize(this.sz(14))
-            .fontColor(this.palette.textPrimary)
-            .layoutWeight(1)
-          if (this.netSettings.accessControlMode === m) {
-            Text('✓').fontSize(this.sz(14)).fontWeight(FontWeight.Bold).fontColor(this.palette.accent)
-          }
-        }
-        .width('100%')
-        .height(40)
-        .padding({ left: 12, right: 12 })
-        .borderRadius(10)
-        .backgroundColor(
-          this.resolveBg(
-            `menu_access_${m}`,
-            this.netSettings.accessControlMode === m ? this.palette.bgChipActive : Color.Transparent,
-            this.netSettings.accessControlMode === m ? this.palette.bgChipActiveHover : this.palette.bgHover,
-            this.palette.bgPressed
-          )
-        )
-        .borderRadius(15).hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          this.handleHover(`menu_access_${m}`, isHover);
-        })
-        .onTouch((ev: TouchEvent) => {
-          this.handleTouch(`menu_access_${m}`, ev);
-        })
+    ForEach(['acceptAll', 'acceptSelected', 'denySelected'], (m: string) => {
+      MenuItem({ content: m === 'acceptAll' ? this.strings.accessAcceptAll : (m === 'acceptSelected' ? this.strings.accessAcceptSelected : this.strings.accessDenySelected) })
+        .selected(this.netSettings.accessControlMode === m)
+        .selectIcon(true)
+        .contentFontColor(this.netSettings.accessControlMode === m ? this.palette.accent : this.palette.textPrimary)
         .onClick(() => {
+          if (this.isRunning || this.isBusy) { return; }
           this.sharedMenu = new MenuAnchor();
           this.clearHover();
           const next = this.netSettings.clone();
           next.accessControlMode = m as AccessControlMode;
           this.onUpdateNetwork(next);
         })
-      }, (m: string) => m)
-    }
-    .width('100%')
-    .padding(7)
-    .backgroundColor(Color.Transparent)
-    .borderRadius(14)
+    }, (m: string) => m)
+  }
+
+  private settingsTransition(offset: number): TransitionEffect {
+    return TransitionEffect.translate({ x: offset }).combine(TransitionEffect.opacity(0))
+      .animation({ duration: 300, curve: settle() });
   }
 
   @Builder
@@ -1018,7 +1518,7 @@ export struct SettingsView {
           this.buildNavRow('nav_app', $r('app.media.ic_settings_app'), this.strings.extra['appearance'], `${this.getThemeLabel()} · ${this.getLangLabel()}`, () => {
             this.openSub('app');
           })
-          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
           SettingSwitchRow({
             icon: $r('app.media.ic_settings_notice'),
             title: this.strings.showTrafficNotice,
@@ -1035,7 +1535,7 @@ export struct SettingsView {
           })
         }
         .width('100%')
-        .borderRadius(21)
+        .borderRadius(24)
         .attributeModifier(new GlassSurface(this.palette))
         .clip(true)
       }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1046,7 +1546,7 @@ export struct SettingsView {
           this.buildNavRow('nav_network', $r('app.media.ic_settings_network'), this.strings.settingsNetwork, `${this.getStackLabel()} · ${this.getAccessModeLabel()}`, () => {
             this.openSub('network');
           })
-          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
           SettingSwitchRow({
             icon: $r('app.media.ic_settings_recovery'),
             title: this.strings.autoRestart,
@@ -1061,7 +1561,7 @@ export struct SettingsView {
               this.onUpdatePrefs(next);
             }
           })
-          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
           SettingSwitchRow({
             icon: $r('app.media.ic_settings_share'),
             title: this.strings.extra['lan'],
@@ -1082,7 +1582,7 @@ export struct SettingsView {
           }
         }
         .width('100%')
-        .borderRadius(21)
+        .borderRadius(24)
         .attributeModifier(new GlassSurface(this.palette))
         .clip(true)
       }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1093,17 +1593,17 @@ export struct SettingsView {
           this.buildNavRow('nav_override', $r('app.media.ic_settings_override'), this.strings.settingsOverride, `${this.strings.mixedPort} · ${this.formatPortLabel(this.overrideSettings.mixedPort)}`, () => {
             this.openSub('override');
           })
-          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
           this.buildNavRow('nav_meta', $r('app.media.ic_settings_meta'), this.strings.settingsMeta, [this.strings.snifferEnable, this.strings.tcpConcurrent, this.strings.unifiedDelay].join(' · '), () => {
             this.openSub('meta');
           })
-          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
           this.buildNavRow('nav_geo', $r('app.media.ic_settings_geo'), this.strings.settingsGeo, 'GeoIP / GeoSite / ASN', () => {
             this.openSub('geo');
           })
         }
         .width('100%')
-        .borderRadius(21)
+        .borderRadius(24)
         .attributeModifier(new GlassSurface(this.palette))
         .clip(true)
       }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1123,7 +1623,7 @@ export struct SettingsView {
             },
             this.latestVersionFound.length > 0
           )
-          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+          Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
           this.buildNavRow('feedback', $r('app.media.ic_settings_feedback'), this.strings.extra['feedback'],
             'xyxkgjx@foxmail.com', () => {
               copyToClipboard('xyxkgjx@foxmail.com', this.getUIContext(),
@@ -1131,11 +1631,12 @@ export struct SettingsView {
             })
         }
         .width('100%')
-        .borderRadius(21)
+        .borderRadius(24)
         .attributeModifier(new GlassSurface(this.palette))
         .clip(true)
       }.width('100%').alignItems(HorizontalAlign.Start)
     }
+    .transition(this.settingsTransition(-20))
   }
 
   @Builder
@@ -1145,7 +1646,7 @@ export struct SettingsView {
         Row({ space: 12 }) {
           Text(this.strings.appearance).fontSize(this.sz(15)).fontWeight(FontWeight.Medium).fontColor(this.palette.textPrimary).layoutWeight(1)
           Text(this.getThemeLabel()).fontSize(this.sz(13.5)).fontColor(this.palette.accent)
-          Text('▾').fontSize(14).fontColor(this.palette.textMuted)
+          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(13).fontColor([this.palette.textMuted])
         }
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
         .backgroundColor(this.resolveBg('row_theme', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
@@ -1210,6 +1711,7 @@ export struct SettingsView {
           step: 1,
           style: SliderStyle.OutSet
         })
+          .attributeModifier(new NativeControl(this.palette.liquid))
           .selectedColor(this.palette.accent)
           .trackColor(this.palette.bgInput)
           .showSteps(true)
@@ -1222,20 +1724,22 @@ export struct SettingsView {
       }
       .width('100%')
       .padding(16)
-      .borderRadius(18)
+      .borderRadius(24)
       .attributeModifier(new GlassSurface(this.palette))
 
       Column() {
-        SettingSwitchRow({
-          title: this.strings.extra['gradient'],
-          desc: this.strings.extra['soft'],
-          isOn: this.prefs.colorfulBackground,
+        SettingValueRow({
+          title: this.strings.extra['bgPage'],
+          value: this.backgroundSummary(),
+          isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onToggle: (v: boolean) => {
-            const next = this.prefs.clone();
-            next.colorfulBackground = v;
-            this.onUpdatePrefs(next);
+          onTap: () => {
+            this.backgroundTarget = this.palette.isDark ? 'dark' : 'light';
+            this.backgroundTargetPreview = '';
+            this.backgroundColorDraft = this.currentBackgroundColor();
+            this.syncBackgroundPicker(this.backgroundColorDraft);
+            this.openSub('background');
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -1271,6 +1775,7 @@ export struct SettingsView {
                 })
             }.width('100%')
             Slider({ value: this.prefs.transparency, min: 0, max: 100, step: 5 })
+              .attributeModifier(new NativeControl(this.palette.liquid))
               .selectedColor(this.palette.accent).trackColor(this.palette.divider)
               .onChange((value: number) => {
                 if (value === this.prefs.transparency) { return; }
@@ -1284,54 +1789,424 @@ export struct SettingsView {
         }
       }
       .width('100%')
-      .borderRadius(18)
+      .borderRadius(24)
       .attributeModifier(new GlassSurface(this.palette))
     }
+    .transition(this.settingsTransition(28))
+  }
+
+  @Builder
+  buildBackgroundTargetButton(target: string, label: string) {
+    Text(label)
+      .layoutWeight(1)
+      .height(42)
+      .textAlign(TextAlign.Center)
+      .fontSize(this.sz(14))
+      .fontWeight(this.backgroundTarget === target ? 600 : 400)
+      .fontColor(this.backgroundTarget === target ? '#FFFFFF' : this.palette.textSecondary)
+      .backgroundColor(this.backgroundTarget === target ? this.palette.accent : Color.Transparent)
+      .borderRadius(13)
+      .onClick(() => { this.selectBackgroundTarget(target); })
+  }
+
+  @Builder
+  buildBackgroundModeCard(mode: BackgroundMode) {
+    Column({ space: 7 }) {
+      Text(this.getBackgroundModeIcon(mode))
+        .fontSize(this.sz(23))
+        .fontColor(this.currentBackgroundMode() === mode ? this.palette.accent : this.palette.textSecondary)
+      Text(this.getBackgroundModeLabel(mode))
+        .fontSize(this.sz(13.5)).textAlign(TextAlign.Center)
+        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontWeight(this.currentBackgroundMode() === mode ? 600 : 400)
+        .fontColor(this.currentBackgroundMode() === mode ? this.palette.accent : this.palette.textPrimary)
+    }
+    .layoutWeight(1)
+    .constraintSize({ minHeight: 84 })
+    .padding({ left: 6, right: 6, top: 10, bottom: 10 })
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(this.currentBackgroundMode() === mode ? this.palette.bgChipActive : this.palette.bgCard)
+    .border({
+      width: this.currentBackgroundMode() === mode ? 1.5 : 1,
+      color: this.currentBackgroundMode() === mode ? this.palette.accent : this.palette.border
+    })
+    .borderRadius(16)
+    .onClick(() => { this.setBackgroundMode(mode); })
+  }
+
+  @Builder
+  buildBackgroundSubPage() {
+    Column({ space: 14 }) {
+      Text(this.strings.extra['bgPageDesc'])
+        .width('100%')
+        .fontSize(this.sz(13))
+        .lineHeight(this.sz(20))
+        .fontColor(this.palette.textSecondary)
+
+      Column() {
+        SlidingSelection({
+          selected: this.backgroundTarget === 'dark' ? 1 : 0,
+          count: 2,
+          gap: 4,
+          itemHeight: 42,
+          radius: 13,
+          fill: this.palette.accent,
+          indicatorStroke: this.palette.isDark ? '#66FFFFFF' : '#40FFFFFF',
+          onPreview: (index: number) => {
+            this.backgroundTargetPreview = index < 0 ? '' : (index === 0 ? 'light' : 'dark');
+          },
+          onSelect: (index: number) => {
+            this.selectBackgroundTarget(index === 1 ? 'dark' : 'light');
+          }
+        }) {
+          Row({ space: 4 }) {
+            Row() {
+              Text(this.strings.extra['bgLight'])
+                .fontSize(this.sz(14))
+                .fontWeight(this.activeBackgroundTarget() === 'light' ? 600 : 400)
+                .fontColor(this.activeBackgroundTarget() === 'light' ? '#FFFFFF' : this.palette.textSecondary)
+            }
+            .layoutWeight(1)
+            .height(42)
+            .justifyContent(FlexAlign.Center)
+            .onClick(() => { this.selectBackgroundTarget('light'); })
+
+            Row() {
+              Text(this.strings.extra['bgDark'])
+                .fontSize(this.sz(14))
+                .fontWeight(this.activeBackgroundTarget() === 'dark' ? 600 : 400)
+                .fontColor(this.activeBackgroundTarget() === 'dark' ? '#FFFFFF' : this.palette.textSecondary)
+            }
+            .layoutWeight(1)
+            .height(42)
+            .justifyContent(FlexAlign.Center)
+            .onClick(() => { this.selectBackgroundTarget('dark'); })
+          }
+          .width('100%')
+        }
+      }
+      .width('100%')
+      .padding(4)
+      .borderRadius(17)
+      .backgroundColor(this.palette.bgInput)
+
+      Column({ space: 10 }) {
+        Row({ space: 10 }) {
+          this.buildBackgroundModeCard('gradient')
+          this.buildBackgroundModeCard('default')
+        }.width('100%')
+        Row({ space: 10 }) {
+          this.buildBackgroundModeCard('color')
+          this.buildBackgroundModeCard('image')
+        }.width('100%')
+      }
+      .width('100%')
+      .padding(12)
+      .borderRadius(24)
+      .attributeModifier(new GlassSurface(this.palette))
+
+      if (this.currentBackgroundMode() === 'color') {
+        Column({ space: 10 }) {
+          Row() {
+            Text(this.strings.extra['bgCustomColor'])
+              .fontSize(this.sz(15)).fontWeight(600).fontColor(this.palette.textPrimary)
+            Blank()
+            Text(this.backgroundColorDraft)
+              .fontSize(this.sz(12.5)).fontColor(this.palette.textSecondary)
+          }.width('100%')
+          Stack({ alignContent: Alignment.TopStart }) {
+            Column()
+              .width('100%')
+              .height(148)
+              .backgroundColor(hsvToHex(this.bgPickerHue, 100, 100))
+            Column()
+              .width('100%')
+              .height(148)
+              .linearGradient({ angle: 90, colors: [['#FFFFFFFF', 0], ['#00FFFFFF', 1]] })
+            Column()
+              .width('100%')
+              .height(148)
+              .linearGradient({ angle: 180, colors: [['#00000000', 0], ['#FF000000', 1]] })
+            if (this.bgPickerWidth > 0) {
+              Row()
+                .width(22)
+                .height(22)
+                .borderRadius(11)
+                .backgroundColor(hsvToHex(this.bgPickerHue, this.bgPickerSaturation, this.bgPickerValue))
+                .border({ width: 3, color: '#FFFFFFFF' })
+                .shadow({ radius: 5, color: '#55000000', offsetX: 0, offsetY: 1 })
+                .position({
+                  x: Math.max(0, Math.min(this.bgPickerWidth - 22, this.bgPickerWidth * this.bgPickerSaturation / 100 - 11)),
+                  y: Math.max(0, Math.min(126, 148 * (1 - this.bgPickerValue / 100) - 11))
+                })
+                .hitTestBehavior(HitTestMode.None)
+            }
+          }
+          .width('100%')
+          .height(148)
+          .borderRadius(14)
+          .clip(true)
+          .border({ width: 1, color: this.palette.border })
+          .onAreaChange((_oldVal: Area, newVal: Area) => {
+            this.bgPickerWidth = Number(newVal.width);
+          })
+          .onTouch((event: TouchEvent) => { this.handleColorPickerTouch(event); })
+
+          Column({ space: 2 }) {
+            Row() {
+              Text('H')
+                .fontSize(this.sz(12.5))
+                .fontColor(this.palette.textSecondary)
+              Blank()
+              Text(`${Math.round(this.bgPickerHue)}°`)
+                .fontSize(this.sz(12))
+                .fontColor(this.palette.textSecondary)
+            }
+            .width('100%')
+            Slider({
+              value: this.bgPickerHue,
+              min: 0,
+              max: 360,
+              step: 1,
+              style: SliderStyle.OutSet
+            })
+              .attributeModifier(new NativeControl(this.palette.liquid))
+              .selectedColor(hsvToHex(this.bgPickerHue, 82, 92))
+              .trackColor(this.palette.bgInput)
+              .blockColor('#FFFFFFFF')
+              .onChange((value: number, mode: SliderChangeMode) => {
+                this.bgPickerHue = Math.round(value) % 360;
+                this.updateBackgroundPicker(mode === SliderChangeMode.End || mode === SliderChangeMode.Click);
+              })
+          }
+          .width('100%')
+
+          Row({ space: 8 }) {
+            ForEach(
+              this.backgroundTarget === 'dark' ? BACKGROUND_DARK_SWATCHES : BACKGROUND_LIGHT_SWATCHES,
+              (color: string) => {
+                Row()
+                  .layoutWeight(1)
+                  .height(32)
+                  .backgroundColor(color)
+                  .borderRadius(10)
+                  .border({
+                    width: this.currentBackgroundColor() === color ? 2 : 1,
+                    color: this.currentBackgroundColor() === color ? this.palette.accent : this.palette.border
+                  })
+                  .onClick(() => {
+                    this.backgroundColorDraft = color;
+                    this.applyBackgroundColor(color);
+                  })
+              },
+              (color: string) => color + this.backgroundTarget
+            )
+          }.width('100%')
+          Row({ space: 8 }) {
+            TextInput({ text: this.backgroundColorDraft, placeholder: '#RRGGBB' })
+              .layoutWeight(1)
+              .height(42)
+              .maxLength(7)
+              .fontSize(this.sz(14))
+              .fontColor(this.palette.textPrimary)
+              .backgroundColor(this.palette.bgInput)
+              .borderRadius(12)
+              .onChange((value: string) => { this.backgroundColorDraft = value; })
+              .onSubmit(() => { this.applyBackgroundColor(this.backgroundColorDraft); })
+            Button(this.strings.extra['bgApply'], { type: ButtonType.Capsule })
+              .height(42)
+              .fontSize(this.sz(13.5))
+              .fontColor('#FFFFFF')
+              .backgroundColor(this.palette.accent)
+              .onClick(() => { this.applyBackgroundColor(this.backgroundColorDraft); })
+          }.width('100%')
+        }
+        .width('100%').padding(16).borderRadius(24)
+        .attributeModifier(new GlassSurface(this.palette))
+      }
+
+      Column({ space: 10 }) {
+        Text(this.strings.extra['bgImageTitle'])
+          .width('100%').fontSize(this.sz(15)).fontWeight(600).fontColor(this.palette.textPrimary)
+        Text(this.strings.extra['bgImageDesc'])
+          .width('100%').fontSize(this.sz(12.5)).lineHeight(this.sz(18)).fontColor(this.palette.textSecondary)
+        if (this.currentBackgroundImage().length > 0) {
+          Image(backgroundImageUri(this.currentBackgroundImage()))
+            .width('100%').height(150).objectFit(ImageFit.Cover).borderRadius(14).clip(true)
+            .border({ width: 1, color: this.palette.border })
+        }
+        Row({ space: 10 }) {
+          Button(this.currentBackgroundImage().length > 0 ? this.strings.extra['bgReplace'] : this.strings.extra['bgChoose'],
+            { type: ButtonType.Capsule })
+            .layoutWeight(1).height(42).fontSize(this.sz(13.5))
+            .fontColor(this.palette.accent).backgroundColor(this.palette.bgChipActive)
+            .onClick(() => { this.pickBackgroundImage(); })
+          if (this.currentBackgroundImage().length > 0) {
+            Button(this.strings.extra['bgDelete'], { type: ButtonType.Capsule })
+              .layoutWeight(1).height(42).fontSize(this.sz(13.5))
+              .fontColor(this.palette.danger).backgroundColor(this.palette.bgInput)
+              .onClick(() => { this.removeCurrentBackgroundImage(); })
+          }
+        }.width('100%')
+      }
+      .width('100%').padding(16).borderRadius(24)
+      .attributeModifier(new GlassSurface(this.palette))
+    }
+    .width('100%').alignItems(HorizontalAlign.Start)
+    .transition(this.settingsTransition(28))
+  }
+
+  @Builder
+  buildCropGrip(x: number, y: number, width: number, height: number) {
+    Row()
+      .width(width).height(height)
+      .position({ x: this.cropFrameLeft() + x * this.cropFrameWidth() - width / 2,
+        y: this.cropFrameTop() + y * this.cropFrameHeight() - height / 2 })
+      .backgroundColor('#FFFFFF').borderRadius(5)
+      .border({ width: 1, color: '#66070B12' })
+      .hitTestBehavior(HitTestMode.None)
+  }
+
+  @Builder
+  buildBackgroundCropModal() {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.Block)
+      Scroll() {
+        Column({ space: 12 }) {
+          Row() {
+            Text(this.strings.extra['bgCropTitle'])
+              .fontSize(this.sz(18)).fontWeight(700).fontColor(this.palette.textPrimary).layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize(14).fontColor([this.palette.textMuted]).padding(8)
+              .enabled(!this.bgCropBusy)
+              .onClick(() => {
+                if (!this.bgCropBusy) { this.showBgCrop = false; this.bgCropUri = ''; }
+              })
+          }.width('100%')
+          Text(this.strings.extra['bgCropHint'])
+            .width('100%').fontSize(this.sz(12.5)).lineHeight(this.sz(18)).fontColor(this.palette.textSecondary)
+
+          Stack({ alignContent: Alignment.TopStart }) {
+            Image(backgroundImageUri(this.bgCropUri))
+              .width('100%').height('100%').objectFit(ImageFit.Contain).draggable(false)
+            if (this.bgCropViewWidth > 0) {
+              Row().width('100%').height(Math.max(0, this.cropFrameTop()))
+                .position({ x: 0, y: 0 }).backgroundColor('#99070B12').hitTestBehavior(HitTestMode.None)
+              Row().width('100%').height(Math.max(0, this.cropStageHeight() - this.cropFrameTop() - this.cropFrameHeight()))
+                .position({ x: 0, y: this.cropFrameTop() + this.cropFrameHeight() })
+                .backgroundColor('#99070B12').hitTestBehavior(HitTestMode.None)
+              Row().width(Math.max(0, this.cropFrameLeft())).height(this.cropFrameHeight())
+                .position({ x: 0, y: this.cropFrameTop() }).backgroundColor('#99070B12').hitTestBehavior(HitTestMode.None)
+              Row().width(Math.max(0, this.bgCropViewWidth - this.cropFrameLeft() - this.cropFrameWidth()))
+                .height(this.cropFrameHeight()).position({ x: this.cropFrameLeft() + this.cropFrameWidth(), y: this.cropFrameTop() })
+                .backgroundColor('#99070B12').hitTestBehavior(HitTestMode.None)
+              Column()
+                .width(this.cropFrameWidth()).height(this.cropFrameHeight())
+                .position({ x: this.cropFrameLeft(), y: this.cropFrameTop() })
+                .border({ width: 2, color: '#FFFFFF' })
+                .borderRadius(3)
+                .backgroundColor('#12000000')
+                .responseRegion({ x: -CROP_HIT_MARGIN, y: -CROP_HIT_MARGIN,
+                  width: this.cropFrameWidth() + 2 * CROP_HIT_MARGIN,
+                  height: this.cropFrameHeight() + 2 * CROP_HIT_MARGIN })
+                .priorityGesture(PanGesture({ direction: PanDirection.All, distance: 3 })
+                  .onActionStart((ev: GestureEvent) => { this.startCropDrag(ev); })
+                  .onActionUpdate((ev: GestureEvent) => { this.updateCropDrag(ev); })
+                  .onActionEnd(() => { this.cropDrag = undefined; })
+                  .onActionCancel(() => { this.cropDrag = undefined; }))
+              this.buildCropGrip(0, 0, 10, 10)
+              this.buildCropGrip(1, 0, 10, 10)
+              this.buildCropGrip(0, 1, 10, 10)
+              this.buildCropGrip(1, 1, 10, 10)
+              if (this.cropFrameWidth() >= 50) {
+                this.buildCropGrip(0.5, 0, 22, 6)
+                this.buildCropGrip(0.5, 1, 22, 6)
+              }
+              if (this.cropFrameHeight() >= 50) {
+                this.buildCropGrip(0, 0.5, 6, 22)
+                this.buildCropGrip(1, 0.5, 6, 22)
+              }
+            }
+          }
+          .width('100%').height(this.cropStageHeight())
+          .backgroundColor('#111722').borderRadius(14).clip(true)
+          .onAreaChange((_oldVal: Area, newVal: Area) => {
+            const width = Number(newVal.width);
+            if (width > 0 && Math.abs(width - this.bgCropViewWidth) > 0.5) {
+              this.cropDrag = undefined;
+              this.bgCropViewWidth = width;
+            }
+          })
+
+          Column({ space: 2 }) {
+            Row() {
+              Text(this.strings.extra['bgCropX']).fontSize(this.sz(12.5)).fontColor(this.palette.textSecondary)
+              Blank()
+              Text(`${Math.round(this.bgCropX * 100)}%`).fontSize(this.sz(12)).fontColor(this.palette.accent)
+            }.width('100%')
+            Slider({ value: Math.round(this.bgCropX * 100), min: 0, max: Math.max(1, Math.round((1 - this.bgCropWidth) * 100)), step: 1 })
+              .attributeModifier(new NativeControl(this.palette.liquid))
+              .enabled(this.bgCropWidth < 1)
+              .selectedColor(this.palette.accent).trackColor(this.palette.bgInput)
+              .onChange((value: number) => { this.bgCropX = Math.max(0, Math.min(1 - this.bgCropWidth, value / 100)); })
+            Row() {
+              Text(this.strings.extra['bgCropY']).fontSize(this.sz(12.5)).fontColor(this.palette.textSecondary)
+              Blank()
+              Text(`${Math.round(this.bgCropY * 100)}%`).fontSize(this.sz(12)).fontColor(this.palette.accent)
+            }.width('100%')
+            Slider({ value: Math.round(this.bgCropY * 100), min: 0, max: Math.max(1, Math.round((1 - this.bgCropHeight) * 100)), step: 1 })
+              .attributeModifier(new NativeControl(this.palette.liquid))
+              .enabled(this.bgCropHeight < 1)
+              .selectedColor(this.palette.accent).trackColor(this.palette.bgInput)
+              .onChange((value: number) => { this.bgCropY = Math.max(0, Math.min(1 - this.bgCropHeight, value / 100)); })
+            Row() {
+              Text(this.strings.extra['bgCropW']).fontSize(this.sz(12.5)).fontColor(this.palette.textSecondary)
+              Blank()
+              Text(`${Math.round(this.bgCropWidth * 100)}%`).fontSize(this.sz(12)).fontColor(this.palette.accent)
+            }.width('100%')
+            Slider({ value: Math.round(this.bgCropWidth * 100), min: CROP_MIN_SIZE * 100, max: 100, step: 1 })
+              .attributeModifier(new NativeControl(this.palette.liquid))
+              .selectedColor(this.palette.accent).trackColor(this.palette.bgInput)
+              .onChange((value: number) => { this.changeCropWidth(value); })
+            Row() {
+              Text(this.strings.extra['bgCropH']).fontSize(this.sz(12.5)).fontColor(this.palette.textSecondary)
+              Blank()
+              Text(`${Math.round(this.bgCropHeight * 100)}%`).fontSize(this.sz(12)).fontColor(this.palette.accent)
+            }.width('100%')
+            Slider({ value: Math.round(this.bgCropHeight * 100), min: CROP_MIN_SIZE * 100, max: 100, step: 1 })
+              .attributeModifier(new NativeControl(this.palette.liquid))
+              .selectedColor(this.palette.accent).trackColor(this.palette.bgInput)
+              .onChange((value: number) => { this.changeCropHeight(value); })
+          }.width('100%')
+
+          Row({ space: 10 }) {
+            Button(this.strings.cancel, { type: ButtonType.Capsule }).layoutWeight(1).height(44)
+              .fontSize(this.sz(14)).fontColor(this.palette.textPrimary).backgroundColor(this.palette.bgInput)
+              .enabled(!this.bgCropBusy)
+              .onClick(() => { this.showBgCrop = false; this.bgCropUri = ''; })
+            Button(this.bgCropBusy ? '…' : this.strings.extra['bgCropConfirm'], { type: ButtonType.Capsule })
+              .layoutWeight(1).height(44).fontSize(this.sz(14)).fontColor('#FFFFFF').backgroundColor(this.palette.accent)
+              .enabled(!this.bgCropBusy)
+              .onClick(() => { this.confirmBackgroundCrop(); })
+          }.width('100%').margin({ top: 4, bottom: 4 })
+        }
+        .width('92%').constraintSize({ maxWidth: 620 }).padding(22)
+        .attributeModifier(new GlassSurface(this.palette, 'dialog'))
+        .transition(layerTransition())
+        .margin({ top: 22, bottom: 22 })
+      }
+      .width('100%').constraintSize({ maxHeight: '100%' })
+    }
+    .width('100%').height('100%')
   }
 
   @Builder
   buildLanguageSubPage() {
     Column({ space: 12 }) {
-      Row({ space: 8 }) {
-        Text('🔍')
-          .fontSize(this.sz(14))
-        TextInput({
-          placeholder: this.strings.searchLanguagePlaceholder,
-          text: this.langSearchQuery
-        })
-          .layoutWeight(1)
-          .height(38)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textPrimary)
-          .backgroundColor('transparent')
-          .onChange((val: string) => {
-            this.langSearchQuery = val;
-          })
-        if (this.langSearchQuery.length > 0) {
-          Text('✕')
-            .fontSize(this.sz(13))
-            .fontColor(this.palette.textMuted)
-            .padding(6)
-            .borderRadius(8)
-            .backgroundColor(this.resolveBg('lang_clear', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-            .borderRadius(15).hoverEffect(HoverEffect.None)
-            .onHover((isHover: boolean) => {
-              this.handleHover('lang_clear', isHover);
-            })
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('lang_clear', ev);
-            })
-            .onClick(() => {
-              this.langSearchQuery = '';
-            })
-        }
-      }
-      .width('100%')
-      .height(42)
-      .padding({ left: 12, right: 10 })
-      .backgroundColor(this.palette.bgCard)
-      .borderRadius(12)
-      .border({ width: 1, color: this.palette.border })
+      SearchField({
+        palette: this.palette, hint: this.strings.searchLanguagePlaceholder,
+        value: this.langSearchQuery, textSize: this.sz(14),
+        onEdit: (value: string) => { this.langSearchQuery = value; }
+      })
 
       Column() {
         ForEach(this.getFilteredLanguages(), (opt: LanguageOption, idx: number) => {
@@ -1354,10 +2229,7 @@ export struct SettingsView {
             .layoutWeight(1)
 
             if (this.prefs.languageMode === opt.code) {
-              Text('✓')
-                .fontSize(this.sz(15))
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.palette.accent)
+              SymbolGlyph($r('sys.symbol.checkmark')).fontSize(14).fontColor([this.palette.accent])
             }
           }
           .width('100%')
@@ -1392,6 +2264,7 @@ export struct SettingsView {
       .clip(true)
       .border({ width: 1, color: this.palette.border })
     }
+    .transition(this.settingsTransition(28))
   }
 
   @Builder
@@ -1399,7 +2272,7 @@ export struct SettingsView {
     Column({ space: 14 }) {
       if (this.isRunning) {
         Row({ space: 10 }) {
-          Text('⚠').fontSize(this.sz(16)).fontColor(this.palette.warning)
+          SymbolGlyph($r('sys.symbol.exclamationmark_triangle')).fontSize(16).fontColor([this.palette.warning])
           Text(this.strings.optionsUnavailableRunning)
             .fontSize(this.sz(13))
             .fontColor(this.palette.warning)
@@ -1497,7 +2370,7 @@ export struct SettingsView {
         })
       }
       .width('100%')
-      .borderRadius(18)
+      .borderRadius(24)
       .attributeModifier(new GlassSurface(this.palette))
 
       Column() {
@@ -1508,7 +2381,7 @@ export struct SettingsView {
             .fontColor(!this.isRunning ? this.palette.textPrimary : this.palette.textMuted)
             .layoutWeight(1)
           Text(this.getStackLabel()).fontSize(this.sz(13.5)).fontColor(!this.isRunning ? this.palette.accent : this.palette.textMuted)
-          Text('▾').fontSize(14).fontColor(this.palette.textMuted)
+          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(13).fontColor([this.palette.textMuted])
         }
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
         .backgroundColor(this.resolveBg('row_stack', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
@@ -1547,38 +2420,41 @@ export struct SettingsView {
           Text(this.strings.accessControlMode)
             .fontSize(this.sz(15))
             .fontWeight(FontWeight.Medium)
-            .fontColor(!this.isRunning ? this.palette.textPrimary : this.palette.textMuted)
+            .fontColor(!this.isRunning && !this.isBusy ? this.palette.textPrimary : this.palette.textMuted)
             .layoutWeight(1)
-          Text(this.getAccessModeLabel()).fontSize(this.sz(13.5)).fontColor(!this.isRunning ? this.palette.accent : this.palette.textMuted)
-          Text('▾').fontSize(14).fontColor(this.palette.textMuted)
+          Text(this.getAccessModeLabel()).fontSize(this.sz(13.5)).fontColor(!this.isRunning && !this.isBusy ? this.palette.accent : this.palette.textMuted)
+          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(13).fontColor([this.palette.textMuted])
         }
         .width('100%').constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16 })
         .backgroundColor(this.resolveBg('row_access_mode', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-        .enabled(!this.isRunning)
+        .enabled(!this.isRunning && !this.isBusy)
         .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
-          if (!this.isRunning) {
+          if (!this.isRunning && !this.isBusy) {
             this.handleHover('row_access_mode', isHover);
           }
         })
         .onTouch((ev: TouchEvent) => {
-          if (!this.isRunning) {
+          if (!this.isRunning && !this.isBusy) {
             this.handleTouch('row_access_mode', ev);
           }
         })
         .onMouse((ev: MouseEvent) => {
+          if (this.isRunning || this.isBusy) { return; }
           if (ev.button === MouseButton.Right && ev.action === MouseAction.Press) {
             ev.stopPropagation();
             this.sharedMenu = MenuAnchor.at('access', ev.windowX, ev.windowY);
           }
         })
         .gesture(LongPressGesture({ duration: 480 }).onAction((ev: GestureEvent) => {
+          if (this.isRunning || this.isBusy) { return; }
           const finger = ev.fingerList[0];
           if (finger) {
             this.sharedMenu = MenuAnchor.at('access', finger.globalX, finger.globalY);
           }
         }))
         .onClick((event: ClickEvent) => {
+          if (this.isRunning || this.isBusy) { return; }
           this.clearHover();
           this.sharedMenu = new MenuAnchor('access', event);
         })
@@ -1588,7 +2464,7 @@ export struct SettingsView {
         SettingValueRow({
           title: this.strings.accessControlPackages,
           value: `${this.netSettings.accessControlPackages.length}`,
-          isEnabled: !this.isRunning,
+          isEnabled: !this.isBusy,
           fontScale: this.fontScale,
           palette: this.palette,
           onTap: () => {
@@ -1601,6 +2477,254 @@ export struct SettingsView {
       .clip(true)
       .attributeModifier(new GlassSurface(this.palette))
     }
+    .transition(this.settingsTransition(28))
+  }
+
+  private openAddAppModal(): void {
+    this.newBundleInput = '';
+    this.onStoreQueryChange('');
+    this.storeSearchResults = [];
+    this.storeSearchMessage = '';
+    this.showAddAppModal = true;
+  }
+
+  private closeAddAppModal(): void {
+    this.showAddAppModal = false;
+    this.newBundleInput = '';
+    this.onStoreQueryChange('');
+    this.clearHover();
+  }
+
+  @State private addSpace: number = 600;
+
+  private addCompact(): boolean {
+    return this.addSpace < 440 * Math.max(1, this.fontScale);
+  }
+
+  private hasStoreRows(): boolean {
+    return !this.storeSearching && this.storeSearchResults.length > 0;
+  }
+
+  @Builder
+  buildBundleEntry() {
+    Row({ space: 8 }) {
+      SearchField({
+        palette: this.palette, hint: this.strings.addBundlePlaceholder, search: false, fieldHeight: this.addCompact() ? 36 : 44,
+        value: this.newBundleInput, textSize: this.sz(14),
+        onEdit: (value: string) => { this.newBundleInput = value; },
+        onCommit: () => {
+          if (this.addCustomBundle(this.newBundleInput)) {
+            this.showAddAppModal = false;
+            this.appCategory = 'selected';
+          }
+        }
+      }).layoutWeight(1)
+      Button(this.strings.addText)
+        .height(this.addCompact() ? 36 : 44)
+        .fontSize(this.sz(13.5))
+        .fontColor('#FFFFFF')
+        .backgroundColor(this.resolveBg('modal_app_add', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
+        .borderRadius(22)
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover('modal_app_add', isHover);
+        })
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch('modal_app_add', ev);
+        })
+        .onClick(() => {
+          if (this.addCustomBundle(this.newBundleInput)) {
+            this.clearHover();
+            this.showAddAppModal = false;
+            this.appCategory = 'selected';
+          }
+        })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  buildStoreEntry() {
+    Row({ space: 8 }) {
+      SearchField({
+        palette: this.palette, hint: this.strings.extra['storeSearchPlaceholder'],
+        fieldHeight: this.addCompact() ? 36 : 44, value: this.storeSearchQuery, textSize: this.sz(14),
+        onEdit: (value: string) => { this.onStoreQueryChange(value); },
+        onCommit: () => { this.runStoreSearch(); }
+      }).layoutWeight(1)
+
+      Button(this.storeSearching ? this.strings.extra['storeSearching'] : this.strings.extra['storeSearchButton'])
+        .height(this.addCompact() ? 36 : 44)
+        .fontSize(this.sz(13.5))
+        .fontColor('#FFFFFF')
+        .backgroundColor(this.resolveBg('store_search', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
+        .borderRadius(22)
+        .enabled(!this.storeSearching && this.storeSearchQuery.trim().length > 0)
+        .opacity(this.storeSearching || this.storeSearchQuery.trim().length === 0 ? 0.55 : 1.0)
+        .hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean) => {
+          this.handleHover('store_search', isHover);
+        })
+        .onTouch((ev: TouchEvent) => {
+          this.handleTouch('store_search', ev);
+        })
+        .onClick(() => {
+          this.runStoreSearch();
+        })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  buildStoreRow(item: StoreSearchItem) {
+    Row({ space: 10 }) {
+      Stack() {
+        Row() {
+          Image(inferAppVisual(item.bundleName).icon)
+            .width(20)
+            .height(20)
+            .fillColor('#FFFFFF')
+        }
+        .width(38)
+        .height(38)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(inferAppVisual(item.bundleName).color)
+        .borderRadius(10)
+        if (item.iconUrl.length > 0) {
+          Image(item.iconUrl)
+            .width(38)
+            .height(38)
+            .borderRadius(10)
+            .clip(true)
+            .objectFit(ImageFit.Cover)
+            .draggable(false)
+        }
+      }
+      .width(38)
+      .height(38)
+
+      Column({ space: 2 }) {
+        Text(item.name)
+          .fontSize(this.sz(14))
+          .fontWeight(600)
+          .fontColor(this.palette.textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (item.developer.length > 0) {
+          Text(item.developer)
+            .fontSize(this.sz(11.5))
+            .fontColor(this.palette.textSecondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        Text(item.bundleName)
+          .fontSize(this.sz(11))
+          .fontColor(this.palette.textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Button(this.isBundleSelected(item.bundleName)
+        ? this.strings.extra['storeAdded'] : this.strings.extra['storeAdd'])
+        .height(32)
+        .fontSize(this.sz(12.5))
+        .constraintSize({ maxWidth: '40%' })
+        .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(12.5) })
+        .fontColor(this.isBundleSelected(item.bundleName) ? this.palette.success : '#FFFFFF')
+        .backgroundColor(this.isBundleSelected(item.bundleName) ? this.palette.bgSuccessSoft : this.palette.accent)
+        .borderRadius(10)
+        .enabled(!this.isBundleSelected(item.bundleName))
+        .onClick(() => {
+          this.addStoreApp(item);
+        })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+  }
+
+  @Builder
+  buildAddAppModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor(Color.Transparent)
+        .onClick(() => { this.closeAddAppModal(); })
+
+      Column({ space: this.addCompact() ? 6 : 12 }) {
+        Row({ space: 8 }) {
+          if (this.addSpace < 260) {
+            Column() { this.buildStoreEntry() }.layoutWeight(1)
+          } else {
+            Text(this.strings.extra['addApp'])
+              .fontSize(this.sz(18)).fontWeight(600).fontColor(this.palette.textPrimary)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          }
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(14).fontColor([this.palette.textSecondary])
+            .padding(9).borderRadius(16).backgroundColor(this.palette.bgInput)
+            .onClick(() => { this.closeAddAppModal(); })
+        }.width('100%')
+
+        if (this.addSpace >= 260 || !this.hasStoreRows()) {
+          this.buildBundleEntry()
+        }
+        if (!this.addCompact()) {
+          Divider().color(this.palette.divider).strokeWidth(0.5)
+          Column({ space: 4 }) {
+            Text(this.strings.extra['storeSearchTitle'])
+              .fontSize(this.sz(15)).fontWeight(600).fontColor(this.palette.textPrimary)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.strings.extra['storeSearchHint'])
+              .fontSize(this.sz(12)).lineHeight(this.sz(17)).fontColor(this.palette.textSecondary)
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.width('100%').alignItems(HorizontalAlign.Start)
+        }
+        if (this.addSpace >= 260) {
+          this.buildStoreEntry()
+        }
+        if (this.storeSearching) {
+          Row({ space: 8 }) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(this.palette.accent)
+            Text(this.strings.extra['storeSearching'])
+              .fontSize(this.sz(12.5))
+              .fontColor(this.palette.textSecondary)
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .padding({ top: 4, bottom: 6 })
+        } else if (this.storeSearchMessage.length > 0) {
+          Text(this.storeSearchMessage)
+            .width('100%')
+            .fontSize(this.sz(12.5))
+            .fontColor(this.palette.textMuted)
+            .textAlign(TextAlign.Center)
+            .padding({ top: 4, bottom: 6 })
+        }
+        if (this.hasStoreRows()) {
+          List() {
+            ForEach(this.storeSearchResults, (item: StoreSearchItem) => {
+              ListItem() { this.buildStoreRow(item) }
+            }, (item: StoreSearchItem) => item.bundleName)
+          }
+          .width('100%').layoutWeight(1)
+          .divider({ strokeWidth: 0.5, color: this.palette.divider, startMargin: 60, endMargin: 12 })
+          .backgroundColor(this.palette.bgInput)
+          .borderRadius(18).clip(true)
+          .scrollBar(BarState.Auto)
+        }
+      }
+      .width('92%')
+      .height(this.hasStoreRows() ? Math.min(this.addSpace * 0.94,
+        (this.addCompact() ? 180 : 320) + Math.min(5, this.storeSearchResults.length) * 74 * Math.max(1, this.fontScale)) : 'auto')
+      .constraintSize({ maxWidth: 560, maxHeight: '94%' })
+      .padding(this.addCompact() ? 12 : 20)
+      .attributeModifier(new GlassSurface(this.palette, 'dialog'))
+      .transition(layerTransition())
+    }
+    .width('100%').height('100%')
+    .onAreaChange((_: Area, area: Area) => { this.addSpace = Number(area.height); })
   }
 
   @Builder
@@ -1611,80 +2735,11 @@ export struct SettingsView {
         .fontColor(this.palette.textMuted)
         .alignSelf(ItemAlign.Start)
 
-      Row({ space: 8 }) {
-        Text('🔍')
-          .fontSize(this.sz(14))
-        TextInput({
-          placeholder: this.strings.searchAppPlaceholder,
-          text: this.appSearchQuery
-        })
-          .layoutWeight(1)
-          .height(38)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textPrimary)
-          .backgroundColor('transparent')
-          .onChange((val: string) => {
-            this.appSearchQuery = val;
-          })
-        if (this.appSearchQuery.length > 0) {
-          Text('✕')
-            .fontSize(this.sz(13))
-            .fontColor(this.palette.textMuted)
-            .padding(6)
-            .borderRadius(8)
-            .backgroundColor(this.resolveBg('app_clear', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-            .borderRadius(15).hoverEffect(HoverEffect.None)
-            .onHover((isHover: boolean) => {
-              this.handleHover('app_clear', isHover);
-            })
-            .onTouch((ev: TouchEvent) => {
-              this.handleTouch('app_clear', ev);
-            })
-            .onClick(() => {
-              this.appSearchQuery = '';
-            })
-        }
-      }
-      .width('100%')
-      .height(42)
-      .padding({ left: 12, right: 10 })
-      .backgroundColor(this.palette.bgCard)
-      .borderRadius(12)
-      .border({ width: 1, color: this.palette.border })
-
-      Row({ space: 8 }) {
-        TextInput({ placeholder: this.strings.addBundlePlaceholder, text: this.newBundleInput })
-          .layoutWeight(1)
-          .height(42)
-          .fontSize(this.sz(14))
-          .fontColor(this.palette.textPrimary)
-          .backgroundColor(this.palette.bgCard)
-          .borderRadius(12)
-          .border({ width: 1, color: this.palette.border })
-          .padding({ left: 12, right: 12 })
-          .onChange((val: string) => {
-            this.newBundleInput = val;
-          })
-
-        Button(this.strings.addText)
-          .height(42)
-          .fontSize(this.sz(13.5))
-          .fontColor('#FFFFFF')
-          .backgroundColor(this.resolveBg('app_add', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
-          .borderRadius(12)
-          .stateEffect(false)
-          .borderRadius(15).hoverEffect(HoverEffect.None)
-          .onHover((isHover: boolean) => {
-            this.handleHover('app_add', isHover);
-          })
-          .onTouch((ev: TouchEvent) => {
-            this.handleTouch('app_add', ev);
-          })
-          .onClick(() => {
-            this.addCustomBundle(this.newBundleInput);
-          })
-      }
-      .width('100%')
+      SearchField({
+        palette: this.palette, hint: this.strings.searchAppPlaceholder,
+        value: this.appSearchQuery, textSize: this.sz(14),
+        onEdit: (value: string) => { this.appSearchQuery = value; }
+      })
 
       Scroll() {
         Row({ space: 8 }) {
@@ -1727,31 +2782,49 @@ export struct SettingsView {
       .scrollBar(BarState.Off)
       .width('100%')
 
-      if (this.getCustomBundles().length > 0 && (this.appCategory === 'custom' || this.appCategory === 'all' || this.appCategory === 'selected' || this.appCategory === 'installed')) {
+      if (this.getCustomBundles().length > 0 && (this.appCategory === 'custom' || this.appCategory === 'store' || this.appCategory === 'all' || this.appCategory === 'selected' || this.appCategory === 'installed')) {
         Column() {
           ForEach(this.getCustomBundles(), (pkg: string, idx: number) => {
             if (idx > 0) {
               Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 14, right: 14 })
             }
             Row({ space: 10 }) {
-              Row() {
-                Image(inferAppVisual(pkg).icon)
-                  .width(20)
-                  .height(20)
-                  .fillColor('#FFFFFF')
+              Stack() {
+                Row() {
+                  Image(inferAppVisual(pkg).icon)
+                    .width(20)
+                    .height(20)
+                    .fillColor('#FFFFFF')
+                }
+                .width(36)
+                .height(36)
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor(inferAppVisual(pkg).color)
+                .borderRadius(10)
+                if (this.customAppIcon(pkg).length > 0) {
+                  Image(this.customAppIcon(pkg))
+                    .width(36)
+                    .height(36)
+                    .borderRadius(10)
+                    .clip(true)
+                    .objectFit(ImageFit.Cover)
+                    .draggable(false)
+                    .border({ width: 0.5, color: this.palette.border })
+                }
               }
               .width(36)
               .height(36)
-              .justifyContent(FlexAlign.Center)
-              .backgroundColor(inferAppVisual(pkg).color)
-              .borderRadius(10)
 
               Column({ space: 2 }) {
-                Text(this.strings.customAppLabel)
+                Text(this.customAppLabel(pkg))
                   .fontSize(this.sz(14))
                   .fontWeight(600)
                   .fontColor(this.palette.textPrimary)
-                Text(pkg)
+                Text(this.customAppDeveloper(pkg))
+                  .fontSize(this.sz(11.5))
+                  .fontColor(this.palette.textMuted)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontSize(this.sz(11.5))
                   .fontColor(this.palette.textMuted)
                   .maxLines(1)
@@ -1817,9 +2890,8 @@ export struct SettingsView {
         }
         .width('100%')
         .backgroundColor(this.palette.bgCard)
-        .borderRadius(16)
+        .borderRadius(22)
         .clip(true)
-        .border({ width: 1, color: this.palette.border })
       } else if (this.appCategory === 'custom') {
         Column() {
           Text(this.strings.emptyCustomAppsHint)
@@ -1830,11 +2902,21 @@ export struct SettingsView {
         .width('100%')
         .padding({ left: 16, right: 16, top: 28, bottom: 28 })
         .backgroundColor(this.palette.bgCard)
-        .borderRadius(16)
-        .border({ width: 1, color: this.palette.border })
+        .borderRadius(22)
+      } else if (this.appCategory === 'store') {
+        Column() {
+          Text(this.strings.extra['storeEmpty'])
+            .fontSize(this.sz(13))
+            .fontColor(this.palette.textMuted)
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 28, bottom: 28 })
+        .backgroundColor(this.palette.bgCard)
+        .borderRadius(22)
       }
 
-      if (this.appCategory !== 'custom') {
+      if (this.appCategory !== 'custom' && this.appCategory !== 'store') {
         Column() {
           ForEach(this.getFilteredCatalog(), (item: AppCatalogItem, idx: number) => {
             if (idx > 0) {
@@ -1932,9 +3014,8 @@ export struct SettingsView {
         }
         .width('100%')
         .backgroundColor(this.palette.bgCard)
-        .borderRadius(16)
+        .borderRadius(22)
         .clip(true)
-        .border({ width: 1, color: this.palette.border })
       }
 
       Text(this.strings.accessControlNote)
@@ -1942,6 +3023,7 @@ export struct SettingsView {
         .fontColor(this.palette.textMuted)
         .padding({ top: 4 })
     }
+    .transition(this.settingsTransition(28))
   }
 
   @Builder
@@ -2292,7 +3374,6 @@ export struct SettingsView {
           )
         )
         .borderRadius(14)
-        .stateEffect(false)
         .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover('btn_reset_ov', isHover);
@@ -2304,6 +3385,7 @@ export struct SettingsView {
           this.showResetModal = true;
         })
     }
+    .transition(this.settingsTransition(28))
   }
 
   @Builder
@@ -2569,7 +3651,6 @@ export struct SettingsView {
                 )
               )
               .borderRadius(10)
-              .stateEffect(false)
               .borderRadius(15).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover(`meta_geo_${st.fileName}`, isHover);
@@ -2586,7 +3667,7 @@ export struct SettingsView {
         }, (st: GeoFileStatus) => `meta_${st.fileName}_${st.sizeBytes}`)
       }
       .width('100%')
-      .borderRadius(18)
+      .borderRadius(24)
       .attributeModifier(new GlassSurface(this.palette))
 
       Button(this.strings.resetMeta)
@@ -2604,7 +3685,6 @@ export struct SettingsView {
           )
         )
         .borderRadius(14)
-        .stateEffect(false)
         .borderRadius(15).hoverEffect(HoverEffect.None)
         .onHover((isHover: boolean) => {
           this.handleHover('btn_reset_meta', isHover);
@@ -2616,6 +3696,7 @@ export struct SettingsView {
           this.showResetMetaModal = true;
         })
     }
+    .transition(this.settingsTransition(28))
   }
 
   @Builder
@@ -2658,7 +3739,6 @@ export struct SettingsView {
                 )
               )
               .borderRadius(10)
-              .stateEffect(false)
               .borderRadius(15).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover(`geo_${st.fileName}`, isHover);
@@ -2675,9 +3755,10 @@ export struct SettingsView {
         }, (st: GeoFileStatus) => `${st.fileName}_${st.sizeBytes}`)
       }
       .width('100%')
-      .borderRadius(18)
+      .borderRadius(24)
       .attributeModifier(new GlassSurface(this.palette))
     }
+    .transition(this.settingsTransition(28))
   }
 
   @Builder
@@ -2720,11 +3801,11 @@ export struct SettingsView {
           } else {
             Text(`v${APP_VERSION_NAME} (HarmonyOS NEXT)`).fontSize(this.sz(13.5)).fontColor(this.palette.textMuted)
               .constraintSize({ maxWidth: '45%' }).textAlign(TextAlign.End)
-            Text('›').fontSize(19).fontColor(this.palette.textMuted)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.palette.textMuted])
           }
         }
         .width('100%')
-        .constraintSize({ minHeight: 56 })
+        .constraintSize({ minHeight: 60 })
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .backgroundColor(this.resolveBg('help_check_update', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
         .enabled(!this.isCheckingUpdate)
@@ -2786,11 +3867,11 @@ export struct SettingsView {
         this.buildNavRow('link_wiki', '📖', 'Mihomo · ' + this.strings.extra['wikiLink'], CLASH_WIKI_URL, () => {
           openExternalUrl(CLASH_WIKI_URL, this.getUIContext());
         })
-        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
         this.buildNavRow('link_mihomo', '⚙', 'MetaCubeX / mihomo (v1.19.35 · GPL-3.0)', MIHOMO_GITHUB_URL, () => {
           openExternalUrl(MIHOMO_GITHUB_URL, this.getUIContext());
         })
-        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 54, right: 14 })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
         this.buildNavRow('link_cmfa', '📱', 'ClashMetaForAndroid (v2.11.38 GeoDB · GPL-3.0)', CMFA_GITHUB_URL, () => {
           openExternalUrl(CMFA_GITHUB_URL, this.getUIContext());
         })
@@ -2807,7 +3888,7 @@ export struct SettingsView {
             .fontWeight(600)
             .fontColor(this.palette.textPrimary)
             .layoutWeight(1)
-          Text('›').fontSize(this.sz(18)).fontColor(this.palette.textMuted)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.palette.textMuted])
         }.width('100%')
         Text(this.strings.disclaimerBody)
           .fontSize(this.sz(13))
@@ -2828,6 +3909,7 @@ export struct SettingsView {
         this.onViewAgreement();
       })
     }
+    .transition(this.settingsTransition(28))
   }
 
   @Builder
@@ -2836,7 +3918,7 @@ export struct SettingsView {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(this.palette.bgOverlay)
+        .backgroundColor(Color.Transparent)
         .onClick(() => {
           this.editDialogField = '';
           this.clearHover();
@@ -2844,34 +3926,35 @@ export struct SettingsView {
 
       Column() {
         Scroll() {
-          Column({ space: 14 }) {
+          Column({ space: 20 }) {
             Text(this.editDialogTitle)
-              .fontSize(this.sz(16.5))
+              .fontSize(this.sz(19))
               .fontWeight(FontWeight.Bold)
               .fontColor(this.palette.textPrimary)
-              .alignSelf(ItemAlign.Start)
+              .width('100%').textAlign(TextAlign.Center)
 
             TextInput({ text: this.editDialogValue })
-              .height(42)
+              .height(48)
+              .cancelButton({ style: CancelButtonStyle.INPUT })
+              .enterKeyType(EnterKeyType.Done)
+              .onSubmit(() => { this.commitFieldEditor(); })
               .type(this.editDialogNumeric ? InputType.Number : InputType.Normal)
-              .fontSize(this.sz(14))
+              .fontSize(this.sz(16))
               .fontColor(this.palette.textPrimary)
               .backgroundColor(this.palette.bgInput)
-              .borderRadius(12)
-              .padding({ left: 12, right: 12 })
+              .borderRadius(24)
+              .padding({ left: 18, right: 16 })
               .onChange((v: string) => {
                 this.editDialogValue = v;
               })
 
-            Row({ space: 10 }) {
+            Row({ space: 12 }) {
               Button(this.strings.cancel)
                 .layoutWeight(1)
-                .height(40)
-                .fontColor(this.palette.textSecondary)
+                .height(44)
+                .fontColor(this.palette.accent)
                 .backgroundColor(this.resolveBg('edit_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
-                .borderRadius(12)
-                .stateEffect(false)
-                .borderRadius(15).hoverEffect(HoverEffect.None)
+                .borderRadius(22).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('edit_cancel', isHover);
                 })
@@ -2884,12 +3967,10 @@ export struct SettingsView {
                 })
               Button(this.strings.confirm)
                 .layoutWeight(1)
-                .height(40)
+                .height(44)
                 .fontColor('#FFFFFF')
                 .backgroundColor(this.resolveBg('edit_confirm', this.palette.accent, this.palette.bgAccentHover, this.palette.bgAccentPressed))
-                .borderRadius(12)
-                .stateEffect(false)
-                .borderRadius(15).hoverEffect(HoverEffect.None)
+                .borderRadius(22).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('edit_confirm', isHover);
                 })
@@ -2911,10 +3992,9 @@ export struct SettingsView {
       }
       .width('86%')
       .constraintSize({ maxWidth: 380, maxHeight: '88%' })
-      .padding(20)
-      .borderRadius(20)
-      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
-      .border({ width: 1, color: this.palette.border })
+      .padding({ top: 24, left: 20, right: 20, bottom: 18 })
+      .attributeModifier(new GlassSurface(this.palette, 'dialog'))
+      .transition(layerTransition())
     }
     .width('100%')
     .height('100%')
@@ -2926,7 +4006,7 @@ export struct SettingsView {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(this.palette.bgOverlay)
+        .backgroundColor(Color.Transparent)
         .onClick(() => {
           this.showResetModal = false;
           this.clearHover();
@@ -2936,23 +4016,22 @@ export struct SettingsView {
         Scroll() {
           Column({ space: 14 }) {
             Text(this.strings.resetOverride)
-              .fontSize(this.sz(17))
+              .fontSize(this.sz(19))
               .fontWeight(FontWeight.Bold)
               .fontColor(this.palette.textPrimary)
             Text(this.strings.resetOverrideConfirm)
               .fontSize(this.sz(14))
               .fontColor(this.palette.textSecondary)
-            Row({ space: 10 }) {
+              .textAlign(TextAlign.Center).lineHeight(this.sz(22)).margin({ bottom: 6 })
+            Row({ space: 12 }) {
               Button(this.strings.cancel)
                 .layoutWeight(1)
-                .height(40)
-                .fontColor(this.palette.textSecondary)
+                .height(44)
+                .fontColor(this.palette.accent)
                 .backgroundColor(
                   this.resolveBg('reset_ov_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed)
                 )
-                .borderRadius(12)
-                .stateEffect(false)
-                .borderRadius(15).hoverEffect(HoverEffect.None)
+                .borderRadius(22).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('reset_ov_cancel', isHover);
                 })
@@ -2965,14 +4044,12 @@ export struct SettingsView {
                 })
               Button(this.strings.confirm)
                 .layoutWeight(1)
-                .height(40)
+                .height(44)
                 .fontColor('#FFFFFF')
                 .backgroundColor(
                   this.resolveBg('reset_ov_confirm', this.palette.danger, this.palette.bgDangerHover, this.palette.bgDangerPressed)
                 )
-                .borderRadius(12)
-                .stateEffect(false)
-                .borderRadius(15).hoverEffect(HoverEffect.None)
+                .borderRadius(22).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('reset_ov_confirm', isHover);
                 })
@@ -2996,10 +4073,9 @@ export struct SettingsView {
       }
       .width('86%')
       .constraintSize({ maxWidth: 360, maxHeight: '88%' })
-      .padding(20)
-      .borderRadius(20)
-      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
-      .border({ width: 1, color: this.palette.border })
+      .padding({ top: 24, left: 20, right: 20, bottom: 18 })
+      .attributeModifier(new GlassSurface(this.palette, 'dialog'))
+      .transition(layerTransition())
     }
     .width('100%')
     .height('100%')
@@ -3011,7 +4087,7 @@ export struct SettingsView {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(this.palette.bgOverlay)
+        .backgroundColor(Color.Transparent)
         .onClick(() => {
           this.selectDialogField = '';
           this.clearHover();
@@ -3019,12 +4095,12 @@ export struct SettingsView {
 
       Column() {
         Scroll() {
-          Column({ space: 8 }) {
+          Column({ space: 4 }) {
             Text(this.selectDialogTitle)
-              .fontSize(this.sz(16.5))
+              .fontSize(this.sz(19))
               .fontWeight(FontWeight.Bold)
               .fontColor(this.palette.textPrimary)
-              .alignSelf(ItemAlign.Start)
+              .width('100%').textAlign(TextAlign.Center)
               .padding({ bottom: 4 })
 
             ForEach(this.selectDialogOptions, (opt: [string, string]) => {
@@ -3035,24 +4111,21 @@ export struct SettingsView {
                   .fontColor(this.selectDialogCurrent === opt[0] ? this.palette.accent : this.palette.textPrimary)
                   .layoutWeight(1)
                 if (this.selectDialogCurrent === opt[0]) {
-                  Text('✓')
-                    .fontSize(this.sz(15))
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.palette.accent)
+                  SymbolGlyph($r('sys.symbol.checkmark')).fontSize(14).fontColor([this.palette.accent])
                 }
               }
               .width('100%')
-              .constraintSize({ minHeight: 44 })
+              .constraintSize({ minHeight: 48 })
               .padding({ left: 14, right: 14, top: 10, bottom: 10 })
               .backgroundColor(
                 this.resolveBg(
                   `opt_${opt[0]}`,
-                  this.selectDialogCurrent === opt[0] ? this.palette.bgChipActive : this.palette.bgInput,
+                  this.selectDialogCurrent === opt[0] ? this.palette.bgChipActive : Color.Transparent,
                   this.selectDialogCurrent === opt[0] ? this.palette.bgChipActiveHover : this.palette.bgHover,
                   this.palette.bgPressed
                 )
               )
-              .borderRadius(15).hoverEffect(HoverEffect.None)
+              .borderRadius(20).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover(`opt_${opt[0]}`, isHover);
               })
@@ -3067,13 +4140,11 @@ export struct SettingsView {
 
             Button(this.strings.cancel)
               .width('100%')
-              .height(40)
-              .margin({ top: 4 })
+              .height(44)
+              .margin({ top: 12 })
               .fontColor(this.palette.textSecondary)
               .backgroundColor(this.resolveBg('opt_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
-              .borderRadius(12)
-              .stateEffect(false)
-              .borderRadius(15).hoverEffect(HoverEffect.None)
+              .borderRadius(22).hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover('opt_cancel', isHover);
               })
@@ -3093,10 +4164,9 @@ export struct SettingsView {
       }
       .width('86%')
       .constraintSize({ maxWidth: 380, maxHeight: '88%' })
-      .padding(20)
-      .borderRadius(20)
-      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
-      .border({ width: 1, color: this.palette.border })
+      .padding({ top: 24, left: 20, right: 20, bottom: 18 })
+      .attributeModifier(new GlassSurface(this.palette, 'dialog'))
+      .transition(layerTransition())
     }
     .width('100%')
     .height('100%')
@@ -3108,7 +4178,7 @@ export struct SettingsView {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(this.palette.bgOverlay)
+        .backgroundColor(Color.Transparent)
         .onClick(() => {
           this.showResetMetaModal = false;
           this.clearHover();
@@ -3118,23 +4188,22 @@ export struct SettingsView {
         Scroll() {
           Column({ space: 14 }) {
             Text(this.strings.resetMeta)
-              .fontSize(this.sz(17))
+              .fontSize(this.sz(19))
               .fontWeight(FontWeight.Bold)
               .fontColor(this.palette.textPrimary)
             Text(this.strings.resetMetaConfirm)
               .fontSize(this.sz(14))
               .fontColor(this.palette.textSecondary)
-            Row({ space: 10 }) {
+              .textAlign(TextAlign.Center).lineHeight(this.sz(22)).margin({ bottom: 6 })
+            Row({ space: 12 }) {
               Button(this.strings.cancel)
                 .layoutWeight(1)
-                .height(40)
-                .fontColor(this.palette.textSecondary)
+                .height(44)
+                .fontColor(this.palette.accent)
                 .backgroundColor(
                   this.resolveBg('reset_meta_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed)
                 )
-                .borderRadius(12)
-                .stateEffect(false)
-                .borderRadius(15).hoverEffect(HoverEffect.None)
+                .borderRadius(22).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('reset_meta_cancel', isHover);
                 })
@@ -3147,14 +4216,12 @@ export struct SettingsView {
                 })
               Button(this.strings.confirm)
                 .layoutWeight(1)
-                .height(40)
+                .height(44)
                 .fontColor('#FFFFFF')
                 .backgroundColor(
                   this.resolveBg('reset_meta_confirm', this.palette.danger, this.palette.bgDangerHover, this.palette.bgDangerPressed)
                 )
-                .borderRadius(12)
-                .stateEffect(false)
-                .borderRadius(15).hoverEffect(HoverEffect.None)
+                .borderRadius(22).hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean) => {
                   this.handleHover('reset_meta_confirm', isHover);
                 })
@@ -3178,13 +4245,29 @@ export struct SettingsView {
       }
       .width('86%')
       .constraintSize({ maxWidth: 360, maxHeight: '88%' })
-      .padding(20)
-      .borderRadius(20)
-      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
-      .border({ width: 1, color: this.palette.border })
+      .padding({ top: 24, left: 20, right: 20, bottom: 18 })
+      .attributeModifier(new GlassSurface(this.palette, 'dialog'))
+      .transition(layerTransition())
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  buildDialogs() {
+    if (this.editDialogField.length > 0) {
+      this.buildFieldEditorModal()
+    } else if (this.selectDialogField.length > 0) {
+      this.buildOptionPickerModal()
+    } else if (this.showResetModal) {
+      this.buildResetConfirmModal()
+    } else if (this.showResetMetaModal) {
+      this.buildResetMetaConfirmModal()
+    } else if (this.showBgCrop) {
+      this.buildBackgroundCropModal()
+    } else if (this.showAddAppModal) {
+      this.buildAddAppModal()
+    }
   }
 
   build() {
@@ -3192,13 +4275,11 @@ export struct SettingsView {
       Column() {
         Row({ space: 8 }) {
           if (this.subPage.length > 0) {
-            Text('←')
-              .fontSize(this.sz(20))
-              .fontColor(this.palette.textPrimary)
-              .padding({ left: 6, right: 10, top: 6, bottom: 6 })
-              .borderRadius(10)
-              .backgroundColor(this.resolveBg('nav_back', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
-              .borderRadius(15).hoverEffect(HoverEffect.None)
+            SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(19).fontColor([this.palette.textPrimary])
+              .padding(10)
+              .borderRadius(22)
+              .attributeModifier(new GlassSurface(this.palette, 'control', this.palette.bgCard))
+              .hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean) => {
                 this.handleHover('nav_back', isHover);
               })
@@ -3211,10 +4292,29 @@ export struct SettingsView {
               })
           }
           Text(this.getHeaderTitle())
-            .fontSize(this.sz(20))
+            .fontSize(this.sz(this.subPage.length > 0 ? 20 : 26)).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontWeight(FontWeight.Bold)
             .fontColor(this.palette.textPrimary)
             .layoutWeight(1)
+          if (this.subPage === 'access_control') {
+            Button('＋ ' + this.strings.extra['addApp'], { type: ButtonType.Capsule })
+              .height(38)
+              .constraintSize({ maxWidth: '40%' })
+              .padding({ left: 12, right: 12 })
+              .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(13.5) })
+              .fontWeight(600)
+              .fontColor('#FFFFFF')
+              .accessibilityText(this.strings.extra['addApp'])
+              .backgroundColor(this.resolveBg('app_add_modal', this.palette.accent,
+                this.palette.bgAccentHover, this.palette.bgAccentPressed))
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean) => { this.handleHover('app_add_modal', isHover); })
+              .onTouch((ev: TouchEvent) => { this.handleTouch('app_add_modal', ev); })
+              .onClick(() => {
+                this.clearHover();
+                this.openAddAppModal();
+              })
+          }
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 14, bottom: 10 })
@@ -3225,6 +4325,8 @@ export struct SettingsView {
               this.buildMainSettings()
             } else if (this.subPage === 'app') {
               this.buildAppSubPage()
+            } else if (this.subPage === 'background') {
+              this.buildBackgroundSubPage()
             } else if (this.subPage === 'language') {
               this.buildLanguageSubPage()
             } else if (this.subPage === 'network') {
@@ -3242,7 +4344,7 @@ export struct SettingsView {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 32 })
+          .padding({ left: 16, right: 16, top: 4, bottom: 32 + this.dockInset })
         }
         .layoutWeight(1)
         .width('100%')
@@ -3252,34 +4354,25 @@ export struct SettingsView {
       .width('100%')
       .height('100%')
       .constraintSize({ maxWidth: 820 })
+      .opacity(this.dialogOwner === 'settings' ? 0.64 : 1)
+      .enabled(this.dialogOwner !== 'settings')
 
-      if (this.editDialogField.length > 0) {
-        this.buildFieldEditorModal()
-      }
-      if (this.selectDialogField.length > 0) {
-        this.buildOptionPickerModal()
-      }
-      if (this.showResetModal) {
-        this.buildResetConfirmModal()
-      }
-      if (this.showResetMetaModal) {
-        this.buildResetMetaConfirmModal()
-      }
       if (this.sharedMenu.key === 'theme') {
-        GlassMenu({ palette: this.palette, menuWidth: 188 }) {
+        GlassMenu({ palette: this.palette, menuWidth: 196 }) {
           this.buildThemeMenu()
         }
       }
       if (this.sharedMenu.key === 'stack') {
-        GlassMenu({ palette: this.palette, menuWidth: 174 }) {
+        GlassMenu({ palette: this.palette, menuWidth: 196 }) {
           this.buildStackMenu()
         }
       }
-      if (this.sharedMenu.key === 'access') {
+      if (!this.isRunning && !this.isBusy && this.sharedMenu.key === 'access') {
         GlassMenu({ palette: this.palette, menuWidth: 222 }) {
           this.buildAccessModeMenu()
         }
       }
+      this.buildDialogs()
     }
     .width('100%')
     .height('100%')

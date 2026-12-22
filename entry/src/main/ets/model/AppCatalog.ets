@@ -1,7 +1,7 @@
 import { bundleManager } from '@kit.AbilityKit';
 
 export type AppGroupCategory = 'browser' | 'social' | 'media' | 'office' | 'life';
-export type AppCategory = 'installed' | 'selected' | 'custom' | AppGroupCategory | 'all';
+export type AppCategory = 'installed' | 'selected' | 'custom' | 'store' | AppGroupCategory | 'all';
 
 export interface AppCatalogItem {
   name: string;

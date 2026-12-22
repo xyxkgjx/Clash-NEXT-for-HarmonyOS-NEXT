@@ -1,5 +1,5 @@
 import { SlidingSelection } from './SlidingSelection';
-import { GlassSurface } from './Glass';
+import { GlassSurface, settle } from './Glass';
 ﻿import {
   AppLocaleStrings,
   formatBytes,
@@ -18,6 +18,7 @@ import { TrafficLedger } from '../services/StorageService';
 
 @Component
 export struct DashboardView {
+  @Consume dockInset: number;
   @Prop ledger: TrafficLedger;
   @Prop isRunning: boolean = false;
   @Prop isBusy: boolean = false;
@@ -30,7 +31,6 @@ export struct DashboardView {
   @Prop downHistory: number[] = [];
   @Prop upHistory: number[] = [];
   @Prop @Watch('onHistoryTick') historyTick: number = 0;
-  @Prop isWideScreen: boolean = false;
   @Prop fontScale: number = 1.0;
   @Prop palette: ThemePalette;
   @Prop strings: AppLocaleStrings = ZH_STRINGS;
@@ -41,10 +41,23 @@ export struct DashboardView {
   onJumpProxies: () => void = () => {};
   onJumpProfiles: () => void = () => {};
   onJumpLogs: () => void = () => {};
+  onJumpConnections: () => void = () => {};
   onJumpNetworkSettings: () => void = () => {};
   onTestAllLatency: () => void = () => {};
   onRefreshActiveProfile: () => void = () => {};
 
+  @State private viewportHeight: number = 0;
+
+  private stackedWide(): boolean {
+    return this.dashboardWidth >= 820 && this.viewportHeight >= 745;
+  }
+
+  private chartHeight(): number {
+    if (this.stackedWide()) { return Math.max(112, Math.min(320, this.viewportHeight - 720)); }
+    return 92;
+  }
+
+  @State private dashboardWidth: number = 0;
   @State private modePreview: string = '';
   private readonly modes: TunnelMode[] = ['rule', 'global', 'direct'];
 
@@ -185,6 +198,7 @@ export struct DashboardView {
     const padBottom = 4;
     const usableH = h - 10;
 
+    let previousY = 0;
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const x = i * stepX;
@@ -193,8 +207,10 @@ export struct DashboardView {
       if (i === 0) {
         ctx.moveTo(x, y);
       } else {
-        ctx.lineTo(x, y);
+        const mid = x - stepX / 2;
+        ctx.bezierCurveTo(mid, previousY, mid, y, x, y);
       }
+      previousY = y;
     }
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = 2;
@@ -203,7 +219,10 @@ export struct DashboardView {
     ctx.lineTo((n - 1) * stepX, h);
     ctx.lineTo(0, h);
     ctx.closePath();
-    ctx.fillStyle = fillColor;
+    const fade = ctx.createLinearGradient(0, 0, 0, h);
+    fade.addColorStop(0, fillColor);
+    fade.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fade;
     ctx.fill();
   }
 
@@ -263,95 +282,54 @@ export struct DashboardView {
 
   @Builder
   buildHeroCard() {
-    Column({ space: 16 }) {
-      Row() {
-        Row({ space: 8 }) {
-          Column()
-            .width(10)
-            .height(10)
-            .borderRadius(5)
-            .backgroundColor(this.isRunning ? '#34D399' : '#94A3B8')
-          Text(this.isBusy ? (this.isRunning ? this.strings.statusStopping : this.strings.statusStarting) : (this.isRunning ? this.strings.statusRunning : this.strings.statusStopped))
-            .fontSize(this.sz(14))
-            .fontWeight(600)
-            .fontColor('#FFFFFF')
-        }
-        .padding({ left: 12, right: 14, top: 6, bottom: 6 })
-        .borderRadius(20)
-        .backgroundColor('rgba(255, 255, 255, 0.16)')
-
-        Blank()
-
-        if (this.isRunning && this.snapshot.uptimeSec >= 0) {
-          Text(`${this.strings.uptimeLabel} ${formatDuration(this.snapshot.uptimeSec)}`)
-            .fontSize(this.sz(12.5))
-            .fontColor('rgba(255, 255, 255, 0.85)')
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .borderRadius(14)
-            .backgroundColor('rgba(0, 0, 0, 0.18)')
-        } else {
-          Text(this.snapshot.coreVersion)
-            .fontSize(this.sz(12))
-            .fontColor('rgba(255, 255, 255, 0.72)')
-        }
-      }
-      .width('100%')
-
-      Row({ space: 14 }) {
-        Column({ space: 6 }) {
+    Column({ space: 18 }) {
+      Row({ space: 12 }) {
+        Column({ space: 7 }) {
+          Row({ space: 7 }) {
+            Column().width(8).height(8).borderRadius(4)
+              .backgroundColor(this.isBusy ? '#FFE1A3' : (this.isRunning ? '#82FFDC' : '#DAE6FA'))
+            Text(this.isRunning ? this.strings.uptimeLabel + ' ' + formatDuration(this.snapshot.uptimeSec) :
+              this.snapshot.coreVersion)
+              .fontSize(this.sz(12)).fontColor('#DEFFFFFF').maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          }.width('100%')
+          Text(this.isBusy ? (this.isRunning ? this.strings.statusStopping : this.strings.statusStarting) :
+            (this.isRunning ? this.strings.statusRunning : this.strings.statusStopped))
+            .fontSize(this.sz(30)).fontWeight(700).fontColor('#FFFFFF')
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.activeProfile !== null ? this.activeProfile.name : this.strings.noActiveProfile)
-            .fontSize(this.sz(22))
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FFFFFF')
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-          Text(
-            this.isRunning
-              ? `${formatBytes(this.snapshot.upTotal + this.snapshot.downTotal)} ${this.strings.forwarded}`
-              : (this.activeProfile !== null ? this.strings.tapToStart : this.strings.pleaseSelectProfile)
-          )
-            .fontSize(this.sz(13.5))
-            .fontColor('rgba(255, 255, 255, 0.82)')
-            .maxLines(2)
+            .fontSize(this.sz(15)).fontWeight(500).fontColor('#F5FFFFFF')
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.isRunning ? formatBytes(this.snapshot.upTotal + this.snapshot.downTotal) + ' ' + this.strings.forwarded :
+            (this.activeProfile !== null ? this.strings.tapToStart : this.strings.pleaseSelectProfile))
+            .fontSize(this.sz(12)).fontColor('#DEFFFFFF')
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: 8 }) {
+        Stack() {
+          Column().width(102).height(102).borderRadius(51)
+            .backgroundColor(this.isRunning ? '#225DFFE7' : '#10FFFFFF')
+            .border({ width: 1, color: this.isRunning ? '#648DFFEE' : '#32FFFFFF' })
+            .scale({ x: this.isRunning ? 1 : 0.92, y: this.isRunning ? 1 : 0.92 })
+            .animation({ duration: 420, curve: settle() })
+            .hitTestBehavior(HitTestMode.None)
+          Button({ type: ButtonType.Circle }) {
             if (this.isBusy) {
-              LoadingProgress().width(18).height(18).color(this.isRunning ? '#EF4444' : '#1D4ED8')
+              LoadingProgress().width(34).height(34).color('#174D91')
             } else {
-              Text(this.isRunning ? '■' : '▶')
-                .fontSize(this.sz(13))
-                .fontColor(this.isRunning ? '#DC2626' : '#1D4ED8')
+              SymbolGlyph($r('sys.symbol.power')).fontSize(36).fontWeight(600)
+                .fontColor([this.isRunning ? '#006E63' : '#1B4B90'])
             }
-            Text(this.isRunning ? this.strings.tapToStop : this.strings.tapToStart)
-              .fontSize(this.sz(14.5))
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.isRunning ? '#DC2626' : '#1D4ED8')
           }
-          .padding({ left: 20, right: 20, top: 11, bottom: 11 })
-        }
-        .attributeModifier(new GlassSurface(this.palette, 'button',
-          this.resolveBg('hero_vpn', this.palette.liquid ? '#E5FFFFFF' : '#FFFFFF', '#F1F5F9', '#E2E8F0')))
-        .stateEffect(false)
-        .enabled(!this.isBusy)
-        .hoverEffect(HoverEffect.None)
-        .onHover((isHover: boolean) => {
-          if (!this.isBusy) {
-            this.handleHover('hero_vpn', isHover);
-          }
-        })
-        .onTouch((ev: TouchEvent) => {
-          if (!this.isBusy) {
-            this.handleTouch('hero_vpn', ev);
-          }
-        })
-        .onClick(() => {
-          this.onToggleVpn();
-        })
+          .width(78).height(78).borderRadius(39)
+          .attributeModifier(new GlassSurface(this.palette, 'control',
+            this.palette.liquid ? (this.isRunning ? '#D3DBFFF7' : '#DCFFFFFF') : '#FFFFFF'))
+          .accessibilityText(this.isRunning ? this.strings.tapToStop : this.strings.tapToStart)
+          .enabled(!this.isBusy)
+          .onClick(() => { this.onToggleVpn(); })
+        }.width(104).height(104)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -359,8 +337,8 @@ export struct DashboardView {
       Column() {
         SlidingSelection({
           selected: this.modes.indexOf(this.currentMode), count: this.modes.length,
-          gap: 6, itemHeight: 34, radius: 10, fill: this.palette.liquid ? '#E6FFFFFF' : '#FFFFFF',
-          indicatorStroke: '#ACFFFFFF',
+          gap: 6, itemHeight: 36, radius: 18, fill: this.palette.liquid ? '#E6FFFFFF' : '#FFFFFF',
+          indicatorStroke: Color.Transparent,
           onPreview: (index: number) => { this.modePreview = index < 0 ? '' : this.modes[index]; },
           onSelect: (index: number) => this.onSwitchMode(this.modes[index])
         }) {
@@ -374,9 +352,9 @@ export struct DashboardView {
                   .fontColor((this.modePreview || this.currentMode) === mode ? '#0F172A' : '#E6FFFFFF')
               }
               .layoutWeight(1)
-              .height(34)
+              .height(36)
               .justifyContent(FlexAlign.Center)
-              .borderRadius(10)
+              .borderRadius(18)
               .backgroundColor(this.modePreview.length > 0 || this.currentMode === mode ? Color.Transparent :
                 this.resolveBg('mode_' + mode, Color.Transparent, '#24FFFFFF', '#38FFFFFF'))
               .hoverEffect(HoverEffect.None)
@@ -390,18 +368,23 @@ export struct DashboardView {
       }
       .width('100%')
       .padding(4)
-      .borderRadius(13)
-      .backgroundColor('rgba(0, 0, 0, 0.20)')
+      .borderRadius(22)
+      .backgroundColor('#33061531')
     }
     .width('100%')
+    .constraintSize({ minHeight: this.dashboardWidth >= 820 && !this.stackedWide() &&
+      this.fontScale <= 1.15 ? 300 : 0 })
+    .justifyContent(FlexAlign.SpaceBetween)
     .padding(20)
-    .borderRadius(22)
-    .linearGradient({
-      angle: 135,
+    .borderRadius(28)
+    .backgroundColor(this.isRunning ? this.palette.heroStart : this.palette.heroIdleEnd)
+    .radialGradient({
+      center: ['84%', '32%'], radius: '83%',
       colors: this.isRunning
-        ? [[this.palette.heroStart, 0.0], [this.palette.heroEnd, 1.0]]
-        : [[this.palette.heroIdleStart, 0.0], [this.palette.heroIdleEnd, 1.0]]
+        ? [['#56FFF0', 0], [this.palette.heroEnd, 0.31], [this.palette.heroStart, 1]]
+        : [['#6994CF', 0], [this.palette.heroIdleStart, 0.34], [this.palette.heroIdleEnd, 1]]
     })
+    .animation({ duration: 380, curve: Curve.EaseInOut })
   }
 
   @Builder
@@ -413,19 +396,17 @@ export struct DashboardView {
         Text(`↓ ${formatBytes(today ? this.ledger.todayDown : this.ledger.down)}   `).fontSize(this.sz(12)).fontColor(this.palette.accent)
         Text(`↑ ${formatBytes(today ? this.ledger.todayUp : this.ledger.up)}`).fontSize(this.sz(12)).fontColor(this.palette.isDark ? '#55D8BA' : '#087C69')
       }
-    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding(12).borderRadius(14)
-    .backgroundColor(this.palette.isDark ? '#402D4662' : '#167DAFFF')
+    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ left: 6, right: 6 })
   }
 
   @Builder
   buildTelemetryCard() {
     Column({ space: 14 }) {
-      Row() {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
         Text(this.strings.trafficChartTitle)
           .fontSize(this.sz(15))
           .fontWeight(600)
           .fontColor(this.palette.textPrimary)
-        Blank()
         Row({ space: 12 }) {
           Row({ space: 5 }) {
             Column().width(8).height(8).borderRadius(4).backgroundColor('#3B82F6')
@@ -447,7 +428,7 @@ export struct DashboardView {
 
       Canvas(this.canvasCtx)
         .width('100%')
-        .height(92)
+        .height(this.chartHeight())
         .onReady(() => {
           this.canvasWidth = this.canvasCtx.width;
           this.canvasHeight = this.canvasCtx.height;
@@ -461,10 +442,11 @@ export struct DashboardView {
 
       Row({ space: 10 }) {
         this.trafficTile(this.strings.extra['today'], true)
+        Divider().vertical(true).height(46).color(this.palette.divider)
         this.trafficTile(this.strings.totalTraffic, false)
       }.width('100%')
 
-      Row({ space: 10 }) {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
         Column({ space: 3 }) {
           Text(this.strings.extra['session'])
             .fontSize(this.sz(11.5))
@@ -477,27 +459,34 @@ export struct DashboardView {
         }
         .alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
-        .layoutWeight(1)
         .height(this.getTelemetryTileHeight())
         .padding({ left: 10, right: 10 })
-        .borderRadius(12)
-        .backgroundColor(this.palette.bgElevated)
 
         Column({ space: 3 }) {
-          Text(this.strings.activeConnections)
-            .fontSize(this.sz(11.5))
-            .fontColor(this.palette.textMuted)
-          Text(`${this.snapshot.connections}`)
+          Row({ space: 3 }) {
+            Text(this.strings.activeConnections)
+              .fontSize(this.sz(11.5))
+              .fontColor(this.palette.textSecondary)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(this.sz(10)).fontColor([this.palette.accent])
+          }
+          Text(this.snapshot.connections.toString())
             .fontSize(this.sz(13))
             .fontWeight(600)
-            .fontColor(this.palette.textPrimary)
+            .fontColor(this.palette.accent)
         }
         .alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .height(this.getTelemetryTileHeight())
-        .padding({ left: 14, right: 14 })
+        .padding({ left: 8, right: 8 })
         .borderRadius(12)
-        .backgroundColor(this.palette.bgElevated)
+        .backgroundColor(this.resolveBg('dash_connections', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
+        .accessibilityGroup(true)
+        .accessibilityText(this.strings.activeConnections + ' ' + this.snapshot.connections)
+        .focusable(true)
+        .onHover((hover: boolean) => { this.handleHover('dash_connections', hover); })
+        .onTouch((event: TouchEvent) => { this.handleTouch('dash_connections', event); })
+        .onClick(() => { this.onJumpConnections(); })
 
         Column({ space: 3 }) {
           Text(this.strings.memoryUsage)
@@ -511,15 +500,13 @@ export struct DashboardView {
         .alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .height(this.getTelemetryTileHeight())
-        .padding({ left: 14, right: 14 })
-        .borderRadius(12)
-        .backgroundColor(this.palette.bgElevated)
+        .padding({ left: 8, right: 8 })
       }
-      .width('100%')
+      .width('100%').padding({ left: 4, right: 4 }).borderRadius(17).backgroundColor(this.palette.bgElevated)
     }
     .width('100%')
     .padding(16)
-    .borderRadius(18)
+    .borderRadius(24)
     .attributeModifier(new GlassSurface(this.palette))
   }
 
@@ -636,7 +623,9 @@ export struct DashboardView {
     .height(this.getInfoCardHeight())
     .justifyContent(FlexAlign.SpaceBetween)
     .padding(16)
-    .borderRadius(18)
+    .borderRadius(24)
+    .scale({ x: this.pressedKey === 'dash_current_node' ? 0.975 : 1, y: this.pressedKey === 'dash_current_node' ? 0.975 : 1 })
+    .animation({ duration: 260, curve: settle() })
     .attributeModifier(new GlassSurface(this.palette, 'button', this.resolveBg('dash_current_node', this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
     .hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
@@ -663,10 +652,7 @@ export struct DashboardView {
           if (this.isUpdatingProfile) {
             LoadingProgress().width(18).height(18).color(this.palette.accent)
           } else {
-            Text('↻')
-              .fontSize(this.sz(17))
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.palette.accent)
+            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(17).fontColor([this.palette.accent])
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
               .backgroundColor(this.resolveBg('dash_sub_refresh', Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
@@ -754,34 +740,33 @@ export struct DashboardView {
     .height(this.getInfoCardHeight())
     .justifyContent(FlexAlign.SpaceBetween)
     .padding(16)
-    .borderRadius(18)
+    .borderRadius(24)
     .attributeModifier(new GlassSurface(this.palette))
   }
 
   @Builder
-  buildQuickActionBtn(icon: string, label: string, key: string, action: () => void) {
+  buildQuickActionBtn(icon: Resource, label: string, key: string, action: () => void) {
     Column({ space: 6 }) {
-      Text(icon)
-        .fontSize(this.sz(19))
-        .fontColor(this.palette.accent)
+      SymbolGlyph(icon)
+        .fontSize(this.sz(23))
+        .fontColor([this.palette.accent])
         .height(Math.round(24 * Math.max(1.0, this.fontScale)))
-        .textAlign(TextAlign.Center)
       Text(label)
-        .fontSize(this.sz(12.5))
+        .fontSize(this.sz(12))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.palette.textPrimary)
-        .maxLines(1)
+        .textAlign(TextAlign.Center).maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .layoutWeight(1)
     .height(this.getQuickActionHeight())
-    .scale({ x: this.palette.liquid && this.pressedKey === key ? 0.96 : 1,
-      y: this.palette.liquid && this.pressedKey === key ? 0.94 : 1 })
-    .animation({ duration: 180, curve: Curve.EaseOut })
+    .scale({ x: this.pressedKey === key ? 0.94 : 1,
+      y: this.pressedKey === key ? 0.94 : 1 })
+    .animation({ duration: 280, curve: settle() })
     .justifyContent(FlexAlign.Center)
     .padding({ left: 6, right: 6 })
     .borderRadius(16)
-    .attributeModifier(new GlassSurface(this.palette, 'button', this.resolveBg(key, this.palette.bgCard, this.palette.bgHover, this.palette.bgPressed)))
+    .backgroundColor(this.resolveBg(key, Color.Transparent, this.palette.bgHover, this.palette.bgPressed))
     .hoverEffect(HoverEffect.None)
     .onHover((isHover: boolean) => {
       this.handleHover(key, isHover);
@@ -794,13 +779,44 @@ export struct DashboardView {
     })
   }
 
+  @Builder
+  buildActions() {
+    Row({ space: 2 }) {
+      this.buildQuickActionBtn($r('sys.symbol.bolt'), this.strings.testAllLatency, 'qa_ping', () => {
+        this.onTestAllLatency();
+      })
+      this.buildQuickActionBtn($r('sys.symbol.arrow_clockwise'), this.strings.updateActiveProfile, 'qa_sub', () => {
+        this.onRefreshActiveProfile();
+      })
+      this.buildQuickActionBtn($r('sys.symbol.doc_text'), this.strings.viewLogs, 'qa_logs', () => {
+        this.onJumpLogs();
+      })
+      this.buildQuickActionBtn($r('sys.symbol.checkmark_shield'), this.strings.networkSettings, 'qa_net', () => {
+        this.onJumpNetworkSettings();
+      })
+    }
+    .width('100%')
+    .padding(5).borderRadius(24)
+    .attributeModifier(new GlassSurface(this.palette))
+  }
+
   build() {
     Scroll() {
       Column({ space: 14 }) {
-        this.buildHeroCard()
-        this.buildTelemetryCard()
-
-        if (this.isWideScreen) {
+        if (this.dashboardWidth >= 820 && !this.stackedWide() && this.fontScale <= 1.15) {
+          Row({ space: 16 }) {
+            Column({ space: 14 }) {
+              this.buildHeroCard()
+            }.layoutWeight(1)
+            Column() {
+              this.buildTelemetryCard()
+            }.layoutWeight(1)
+          }.width('100%').alignItems(VerticalAlign.Top)
+        } else {
+          this.buildHeroCard()
+          this.buildTelemetryCard()
+        }
+        if (this.dashboardWidth >= 620) {
           Row({ space: 14 }) {
             Column() {
               this.buildCurrentNodeCard()
@@ -815,30 +831,17 @@ export struct DashboardView {
           this.buildCurrentNodeCard()
           this.buildSubscriptionCard()
         }
-
-        Row({ space: 10 }) {
-          this.buildQuickActionBtn('⚡', this.strings.testAllLatency, 'qa_ping', () => {
-            this.onTestAllLatency();
-          })
-          this.buildQuickActionBtn('↻', this.strings.updateActiveProfile, 'qa_sub', () => {
-            this.onRefreshActiveProfile();
-          })
-          this.buildQuickActionBtn('📋', this.strings.viewLogs, 'qa_logs', () => {
-            this.onJumpLogs();
-          })
-          this.buildQuickActionBtn('🛡', this.strings.networkSettings, 'qa_net', () => {
-            this.onJumpNetworkSettings();
-          })
-        }
-        .width('100%')
+        this.buildActions()
       }
       .width('100%')
-      .constraintSize({ maxWidth: 960 })
-      .padding({ left: 16, right: 16, top: 14, bottom: 28 })
+      .constraintSize({ maxWidth: 1100 })
+      .onAreaChange((_: Area, area: Area) => { this.dashboardWidth = Number(area.width); })
+      .padding({ left: 16, right: 16, top: 14, bottom: 28 + this.dockInset })
     }
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
+    .onAreaChange((_: Area, area: Area) => { this.viewportHeight = Number(area.height); })
     .scrollBar(BarState.Off)
   }
 }

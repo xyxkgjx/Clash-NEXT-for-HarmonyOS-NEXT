@@ -1,3 +1,5 @@
+import { curves, uiMaterial } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { ThemePalette } from '../model/Types';
 
 export function surfaceTint(rgb: string, transparency: number): string {
@@ -5,8 +7,28 @@ export function surfaceTint(rgb: string, transparency: number): string {
   return '#' + alpha.toString(16).padStart(2, '0') + rgb;
 }
 
-// Keep the fill independent of platform material support. Only blur under
-// floating layers that may have scrolling text immediately behind them.
+// Use one timing family for direct manipulation, page changes and floating layers.
+export function settle(): ICurve {
+  return curves.interpolatingSpring(0, 1, 340, 32);
+}
+
+export function layerTransition(): TransitionEffect {
+  const enter = TransitionEffect.translate({ y: 14 }).combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
+    .combine(TransitionEffect.opacity(0)).animation({ duration: 320, curve: settle() });
+  return TransitionEffect.asymmetric(enter, TransitionEffect.opacity(0).animation({ duration: 130, curve: Curve.EaseIn }));
+}
+
+function supportsLight(): boolean {
+  if (deviceInfo.sdkApiVersion < 26) { return false; }
+  try {
+    return uiMaterial.isImmersiveMaterialSupported() &&
+      uiMaterial.getMaterialInfo().state !== uiMaterial.MaterialState.DISABLE;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Only a few floating surfaces sample what is behind them. Scrolling cards use a flat tint.
 export class GlassSurface implements AttributeModifier<CommonAttribute> {
   private palette: ThemePalette;
   private role: string;
@@ -18,26 +40,124 @@ export class GlassSurface implements AttributeModifier<CommonAttribute> {
     this.tint = tint ?? palette.bgCard;
   }
 
+  private applyLight(view: CommonAttribute): boolean {
+    if (deviceInfo.sdkApiVersion < 26) { return false; }
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      if (!this.palette.liquid || !supportsLight()) {
+        view.systemMaterial(undefined);
+        return false;
+      }
+      try {
+        const rail = this.role === 'railLight';
+        view.systemMaterial(new uiMaterial.ImmersiveMaterial({
+          style: rail ? uiMaterial.ImmersiveStyle.THIN : uiMaterial.ImmersiveStyle.REGULAR,
+          materialColor: rail ? undefined : this.tint,
+          applyShadow: !rail,
+          interactive: true,
+          lightEffect: { color: '#AAFFFFFF' }
+        }));
+        return true;
+      } catch (_) {
+        view.systemMaterial(undefined);
+        return false;
+      }
+    }
+    return false;
+  }
+
   applyNormalAttribute(view: CommonAttribute): void {
     const dark = this.palette.isDark;
-    const floating = this.role === 'menu' || this.role === 'sticky';
-    view.backgroundColor(this.tint);
-    if (floating) {
-      view.backgroundEffect({ radius: this.palette.liquid ? 26 : 0, saturation: 1.16, color: Color.Transparent });
-    }
-    if (!this.palette.liquid) {
-      view.linearGradient({ angle: 140, colors: [['#00FFFFFF', 0], ['#00FFFFFF', 1]] });
-      view.border({ width: 1, color: this.palette.border });
+    const control = this.role === 'control';
+    if (this.role === 'railLight') {
+      // The rail tint and content are separate siblings, independent of material support.
+      if (!this.applyLight(view)) { view.backdropBlur(32); }
       return;
     }
-    view.linearGradient({ angle: 142, colors: [
-      [dark ? '#22D4E8FF' : '#45FFFFFF', 0], ['#06FFFFFF', 0.36],
-      ['#00FFFFFF', 0.72], [dark ? '#132F90FF' : '#2BFFFFFF', 1]
-    ] });
-    view.border({ width: 1, color: {
-      top: dark ? '#60E7F4FF' : '#E8FFFFFF', left: dark ? '#32CEE7FF' : '#B8FFFFFF',
-      right: dark ? '#21C6DFFF' : '#6FFFFFFF', bottom: dark ? '#36B4D3FC' : '#91FFFFFF'
-    } });
+    if (control && this.applyLight(view)) { return; }
+    if (this.role === 'dialog') {
+      // Keep the tint independent of the device material setting for readable text.
+      view.backgroundBlurStyle(this.palette.liquid ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE);
+      view.backgroundColor(this.palette.liquid ? (dark ? '#EF25272C' : '#F2FAFBFE') :
+        (dark ? '#292A2E' : '#FFFFFF'));
+      view.borderRadius(32);
+      view.border({ width: 0.6, color: dark ? '#29FFFFFF' : '#D9FFFFFF' });
+      view.shadow({ radius: 36, offsetY: 12, color: dark ? '#52000000' : '#24202E48' });
+      return;
+    }
+    view.backgroundColor(this.tint);
+    if (control) {
+      view.shadow({ radius: 22, offsetY: 6, color: dark ? '#33000000' : '#16304468' });
+    }
+    view.border({ width: this.palette.liquid ? 0.5 : 0, color: dark ? '#20FFFFFF' : '#8CFFFFFF' });
+  }
+}
+
+export class DialogMask implements AttributeModifier<CommonAttribute> {
+  private dark: boolean;
+
+  constructor(dark: boolean) { this.dark = dark; }
+
+  applyNormalAttribute(view: CommonAttribute): void {
+    view.backgroundColor(this.dark ? '#50000000' : '#28121C30');
+  }
+}
+
+@Component
+export struct SearchField {
+  @Prop palette: ThemePalette;
+  @Prop hint: string;
+  @Prop value: string;
+  @Prop textSize: number = 14;
+  @Prop fieldHeight: number = 44;
+  @Prop search: boolean = true;
+  @State private focused: boolean = false;
+  onEdit: (value: string) => void = () => {};
+  onCommit: () => void = () => {};
+
+  build() {
+    Row({ space: 8 }) {
+      if (this.search) {
+        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+          .fontSize(17).fontColor([this.palette.accent])
+      }
+      TextInput({ placeholder: this.hint, text: this.value })
+        .layoutWeight(1).height('100%')
+        .fontSize(this.textSize).fontColor(this.palette.textPrimary)
+        .placeholderColor(this.palette.isDark ? '#BFCDDE' : '#596B81')
+        .placeholderFont({ size: this.textSize })
+        .backgroundColor(Color.Transparent)
+        .padding({ left: 0, right: 2 })
+        .cancelButton({ style: CancelButtonStyle.INPUT })
+        .enterKeyType(this.search ? EnterKeyType.Search : EnterKeyType.Done)
+        .onFocus(() => { this.focused = true; })
+        .onBlur(() => { this.focused = false; })
+        .onChange((value: string) => { this.onEdit(value); })
+        .onSubmit(() => { this.onCommit(); })
+    }
+    .width('100%').height(this.fieldHeight)
+    .padding({ left: 13, right: 8 })
+    .borderRadius(13)
+    .backgroundColor(this.palette.isDark ? '#222C3A' : '#FFFFFF')
+    .border({ width: this.focused ? 1.6 : 1, color: this.focused ? this.palette.accent :
+      (this.palette.isDark ? '#576D88' : '#A2B5CE') })
+    .animation({ duration: 140, curve: Curve.EaseOut })
+  }
+}
+
+export class NativeControl implements AttributeModifier<CommonAttribute> {
+  private enabled: boolean;
+
+  constructor(enabled: boolean) {
+    this.enabled = enabled;
+  }
+
+  applyNormalAttribute(view: CommonAttribute): void {
+    if (deviceInfo.sdkApiVersion < 26) { return; }
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      if (!supportsLight()) { return; }
+      view.systemMaterial(this.enabled ? new uiMaterial.ImmersiveMaterial({ interactive: true }) :
+        uiMaterial.Material.empty);
+    }
   }
 }
 
@@ -60,59 +180,67 @@ export class MenuAnchor {
   }
 }
 
-// Draw menus in the page instead of inside an opaque system menu wrapper.
+// Bind to the pointer position so touch, right-click and long press share the system menu.
 @Component
 export struct GlassMenu {
   @Consume sharedMenu: MenuAnchor;
   @Prop palette: ThemePalette;
   @Prop menuWidth: number = 188;
-  @State private widthVp: number = 0;
-  @State private heightVp: number = 0;
-  @State private xVp: number = 0;
-  @State private yVp: number = 0;
-  @State private revealed: boolean = false;
-  @State private measuredHeight: number = 0;
   @BuilderParam content: () => void;
+  @State private ready: boolean = false;
+  @State private anchorX: number = 0;
+  @State private anchorY: number = 0;
+  private openedKey: string = '';
 
-  private menuTop(): number {
-    const top = this.sharedMenu.y - this.yVp;
-    const bottom = this.heightVp - this.measuredHeight - 8;
-    return Math.max(8, Math.min(bottom, top + 16 <= bottom ? top + 16 : top - this.measuredHeight - 16));
+  private menuOptions(): MenuOptions {
+    // Keep the menu in the app window so its blur can sample the page behind it.
+    const options: MenuOptions = {
+      placement: Placement.BottomRight,
+      showInSubWindow: false,
+      backgroundColor: Color.Transparent,
+      backgroundBlurStyle: BlurStyle.NONE,
+      onDisappear: () => {
+        if (this.sharedMenu.key === this.openedKey) { this.sharedMenu = new MenuAnchor(); }
+      }
+    };
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      // An implicit system material would override the explicit tint and blur.
+      options.systemMaterial = uiMaterial.Material.empty;
+    }
+    return options;
+  }
+
+  @Builder
+  buildItems() {
+    Menu() {
+      this.content()
+    }
+    .constraintSize({ minWidth: this.menuWidth, maxWidth: '92%' })
+    .radius(22)
+    .borderRadius(22)
+    .backdropBlur(this.palette.liquid ? 40 : 0)
+    .backgroundColor(this.palette.bgMenu)
+    .border({ width: this.palette.liquid ? 0.65 : 0,
+      color: this.palette.isDark ? '#38FFFFFF' : '#B3FFFFFF' })
+    .clip(true)
   }
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Column().width('100%').height('100%').backgroundColor('#050F2444')
-        .onClick(() => { this.sharedMenu = new MenuAnchor(); })
-      Scroll() {
-        this.content()
+      if (this.ready) {
+        Row()
+          .width(1).height(1)
+          .position({ x: this.anchorX, y: this.anchorY })
+          .bindMenu(true, this.buildItems, this.menuOptions())
       }
-      .width(Math.min(this.menuWidth, Math.max(1, this.widthVp - 16)))
-      .constraintSize({ maxHeight: Math.max(1, this.heightVp - 16) })
-      .scrollBar(BarState.Auto).borderRadius(18).clip(true)
-      .attributeModifier(new GlassSurface(this.palette, 'menu', this.palette.bgFloating))
-      .opacity(this.revealed ? 1 : 0)
-      .scale({ x: this.revealed ? 1 : 0.92, y: this.revealed ? 1 : 0.92,
-        centerX: '88%', centerY: this.menuTop() < this.sharedMenu.y - this.yVp ? '100%' : '0%' })
-      .position({
-        x: Math.max(8, Math.min(this.widthVp - this.menuWidth - 8, this.sharedMenu.x - this.xVp - this.menuWidth + 20)),
-        y: this.menuTop()
-      })
-      .onAreaChange((_before: Area, area: Area) => {
-        this.measuredHeight = Number(area.height);
-        if (!this.revealed && this.measuredHeight > 1 && this.widthVp > 1) {
-          this.getUIContext().animateTo({ duration: 185, curve: Curve.EaseOut }, () => {
-            this.revealed = true;
-          });
-        }
-      })
     }
     .width('100%').height('100%')
-    .onAreaChange((_before: Area, area: Area) => {
-      this.widthVp = Number(area.width);
-      this.heightVp = Number(area.height);
-      this.xVp = Number(area.globalPosition.x);
-      this.yVp = Number(area.globalPosition.y);
+    .onAreaChange((_: Area, area: Area) => {
+      if (this.ready || Number(area.width) <= 0) { return; }
+      this.openedKey = this.sharedMenu.key;
+      this.anchorX = Math.max(0, this.sharedMenu.x - Number(area.globalPosition.x));
+      this.anchorY = Math.max(0, this.sharedMenu.y - Number(area.globalPosition.y));
+      this.ready = true;
     })
   }
 }

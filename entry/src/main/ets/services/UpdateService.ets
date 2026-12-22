@@ -2,11 +2,49 @@ import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { APP_VERSION_NAME } from '../model/Types';
 
-export const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/latest';
-export const GITHUB_RELEASES_PAGE_URL = 'https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases';
-export const GITHUB_WEB_LATEST_RELEASE_URL = 'https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/latest';
-export const GITHUB_RELEASES_ATOM_URL = 'https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases.atom';
-export const GITHUB_WEB_BASE_URL = 'https://github.com';
+const GITHUB_OWNER = 'xyxkgjx';
+const GITHUB_WEB_BASE_URL = 'https://github.com';
+export const GITHUB_REPOSITORY_CANDIDATES: string[] = [
+  'xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT',
+  'xyxkgjx/Clash-Via-for-HarmonyOS-NEXT'
+];
+export const GITHUB_LATEST_RELEASE_API = buildGitHubLatestReleaseApi(GITHUB_REPOSITORY_CANDIDATES[0]);
+export const GITHUB_RELEASES_PAGE_URL = buildGitHubReleasesPage(GITHUB_REPOSITORY_CANDIDATES[0]);
+export const GITHUB_WEB_LATEST_RELEASE_URL = buildGitHubWebLatestRelease(GITHUB_REPOSITORY_CANDIDATES[0]);
+export const GITHUB_RELEASES_ATOM_URL = buildGitHubReleasesAtom(GITHUB_REPOSITORY_CANDIDATES[0]);
+
+export function buildGitHubLatestReleaseApi(repository: string): string {
+  return `https://api.github.com/repos/${repository}/releases/latest`;
+}
+
+export function buildGitHubReleasesPage(repository: string): string {
+  return `${GITHUB_WEB_BASE_URL}/${repository}/releases`;
+}
+
+export function buildGitHubWebLatestRelease(repository: string): string {
+  return `${buildGitHubReleasesPage(repository)}/latest`;
+}
+
+export function buildGitHubReleasesAtom(repository: string): string {
+  return `${GITHUB_WEB_BASE_URL}/${repository}/releases.atom`;
+}
+
+// Only accept repositories under the project's owner. This prevents a recreated
+// old repository name from becoming an update source after a rename.
+export function extractGitHubRepository(url: string): string {
+  const clean = url.trim();
+  const patterns: RegExp[] = [
+    /github\.com\/([^/]+)\/([^/?#]+)\/releases/i,
+    /api\.github\.com\/repos\/([^/]+)\/([^/?#]+)/i
+  ];
+  for (let i = 0; i < patterns.length; i++) {
+    const match = clean.match(patterns[i]);
+    if (match && match.length >= 3 && match[1].toLowerCase() === GITHUB_OWNER.toLowerCase()) {
+      return `${GITHUB_OWNER}/${match[2]}`;
+    }
+  }
+  return '';
+}
 
 const DOMAIN = 0x0000;
 const TAG = 'ClashUpdate';
@@ -40,6 +78,7 @@ interface GitHubLatestReleasePayload {
   tag_name?: string;
   name?: string;
   html_url?: string;
+  repository_url?: string;
   body?: string;
   published_at?: string;
   assets?: GitHubReleaseAsset[];
@@ -305,315 +344,350 @@ function makeFailure(current: string, errorMessage: string): UpdateCheckResult {
 }
 
 export class UpdateService {
-  private async fetchGitHubApi(usingProxy: boolean | http.HttpProxy, label: string, beta: boolean): Promise<UpdateCheckResult> {
-    const current = APP_VERSION_NAME;
-    const req = http.createHttp();
-    try {
-      const endpoint = beta ? GITHUB_LATEST_RELEASE_API.replace('/latest', '?per_page=100') : GITHUB_LATEST_RELEASE_API;
-      const resp = await req.request(endpoint, {
-        method: http.RequestMethod.GET,
-        connectTimeout: 8000,
-        readTimeout: 10000,
-        expectDataType: http.HttpDataType.STRING,
-        usingProxy: usingProxy,
-        header: {
-          'Accept': 'application/vnd.github+json',
-          'User-Agent': `ClashVia/${current}`
-        }
-      });
+  private preferredRepository: string = '';
 
-      if (resp.responseCode < 200 || resp.responseCode >= 300) {
-        hilog.warn(DOMAIN, TAG, '[%{public}s] API HTTP %{public}d', label, resp.responseCode);
-        return makeFailure(current, `HTTP ${resp.responseCode}`);
-      }
-
-      const rawText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
-      let parsed: GitHubLatestReleasePayload;
-      if (beta) {
-        const list = (JSON.parse(rawText) as GitHubLatestReleasePayload[]).filter((r: GitHubLatestReleasePayload) =>
-          !r.draft && /^v?\d+\.\d+\.\d+/.test(r.tag_name ?? ''));
-        if (!list.length) { return makeFailure(current, 'No releases'); }
-        list.sort((a: GitHubLatestReleasePayload, b: GitHubLatestReleasePayload) => compareSemver(b.tag_name ?? '', a.tag_name ?? ''));
-        parsed = list[0];
-      } else {
-        parsed = JSON.parse(rawText) as GitHubLatestReleasePayload;
-      }
-      const tagRaw = parsed.tag_name ?? parsed.name ?? '';
-      const latestVersion = normalizeVersionTag(tagRaw);
-      if (latestVersion.length === 0) {
-        hilog.warn(DOMAIN, TAG, '[%{public}s] API empty release tag', label);
-        return makeFailure(current, 'Empty release tag');
-      }
-
-      const hasUpdate = compareSemver(latestVersion, current) > 0;
-      const htmlUrl = (parsed.html_url ?? '').trim();
-      const releaseUrl = htmlUrl.length > 0 ? htmlUrl : GITHUB_RELEASES_PAGE_URL;
-      const notes = (parsed.body ?? '').trim();
-      const publishedAt = (parsed.published_at ?? '').trim();
-
-      hilog.info(DOMAIN, TAG, '[%{public}s] API ok latest=%{public}s current=%{public}s hasUpdate=%{public}s notesLen=%{public}d',
-        label, latestVersion, current, hasUpdate ? 'true' : 'false', notes.length);
-
-      return {
-        success: true,
-        hasUpdate,
-        currentVersion: current,
-        latestVersion,
-        releaseUrl,
-        releaseNotes: notes,
-        publishedAt,
-        errorMessage: ''
-      };
-    } catch (err) {
-      const msg = formatHttpError(err as Object);
-      hilog.warn(DOMAIN, TAG, '[%{public}s] API error: %{public}s', label, msg);
-      return makeFailure(current, msg);
-    } finally {
-      req.destroy();
+  private repositoryCandidates(): string[] {
+    const out: string[] = [];
+    if (this.preferredRepository.length > 0) {
+      out.push(this.preferredRepository);
     }
+    for (let i = 0; i < GITHUB_REPOSITORY_CANDIDATES.length; i++) {
+      const candidate = GITHUB_REPOSITORY_CANDIDATES[i];
+      if (out.indexOf(candidate) < 0 && out.indexOf(candidate.toLowerCase()) < 0) {
+        out.push(candidate);
+      }
+    }
+    return out;
+  }
+
+  private rememberRepository(url: string): string {
+    const repository = extractGitHubRepository(url);
+    if (repository.length > 0) {
+      this.preferredRepository = repository;
+    }
+    return repository;
+  }
+
+  private releaseFallback(): string {
+    const repository = this.preferredRepository.length > 0
+      ? this.preferredRepository : GITHUB_REPOSITORY_CANDIDATES[0];
+    return buildGitHubReleasesPage(repository);
+  }
+
+  private failure(current: string, message: string): UpdateCheckResult {
+    return {
+      success: false,
+      hasUpdate: false,
+      currentVersion: current,
+      latestVersion: current,
+      releaseUrl: this.releaseFallback(),
+      releaseNotes: '',
+      publishedAt: '',
+      errorMessage: message
+    };
+  }
+
+  private async fetchGitHubApi(usingProxy: boolean | http.HttpProxy, label: string, beta: boolean):
+    Promise<UpdateCheckResult> {
+    const current = APP_VERSION_NAME;
+    let lastError = 'Update check failed';
+    const repositories = this.repositoryCandidates();
+    for (let candidateIndex = 0; candidateIndex < repositories.length; candidateIndex++) {
+      const repository = repositories[candidateIndex];
+      const req = http.createHttp();
+      try {
+        const latestUrl = buildGitHubLatestReleaseApi(repository);
+        const endpoint = beta ? latestUrl.replace('/latest', '?per_page=100') : latestUrl;
+        const resp = await req.request(endpoint, {
+          method: http.RequestMethod.GET,
+          connectTimeout: 8000,
+          readTimeout: 10000,
+          expectDataType: http.HttpDataType.STRING,
+          usingProxy: usingProxy,
+          header: {
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': `ClashVia/${current}`
+          }
+        });
+
+        if (resp.responseCode < 200 || resp.responseCode >= 300) {
+          lastError = `HTTP ${resp.responseCode}`;
+          hilog.warn(DOMAIN, TAG, '[%{public}s] API HTTP %{public}d repository=%{public}s',
+            label, resp.responseCode, repository);
+          continue;
+        }
+
+        const rawText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+        let parsed: GitHubLatestReleasePayload;
+        if (beta) {
+          const list = (JSON.parse(rawText) as GitHubLatestReleasePayload[]).filter((r: GitHubLatestReleasePayload) =>
+            !r.draft && /^v?\d+\.\d+\.\d+/.test(r.tag_name ?? ''));
+          if (!list.length) {
+            lastError = 'No releases';
+            continue;
+          }
+          list.sort((a: GitHubLatestReleasePayload, b: GitHubLatestReleasePayload) => compareSemver(b.tag_name ?? '', a.tag_name ?? ''));
+          parsed = list[0];
+        } else {
+          parsed = JSON.parse(rawText) as GitHubLatestReleasePayload;
+        }
+
+        const identityUrl = (parsed.repository_url ?? parsed.html_url ?? '').trim();
+        if (identityUrl.length > 0 && this.rememberRepository(identityUrl).length === 0) {
+          lastError = 'Unexpected repository identity';
+          hilog.warn(DOMAIN, TAG, '[%{public}s] API ignored untrusted repository identity', label);
+          continue;
+        }
+        const tagRaw = parsed.tag_name ?? parsed.name ?? '';
+        const latestVersion = normalizeVersionTag(tagRaw);
+        if (latestVersion.length === 0) {
+          lastError = 'Empty release tag';
+          hilog.warn(DOMAIN, TAG, '[%{public}s] API empty release tag', label);
+          continue;
+        }
+
+        const hasUpdate = compareSemver(latestVersion, current) > 0;
+        const htmlUrl = (parsed.html_url ?? '').trim();
+        const releaseUrl = htmlUrl.length > 0 ? htmlUrl : buildGitHubReleasesPage(repository);
+        const notes = (parsed.body ?? '').trim();
+        const publishedAt = (parsed.published_at ?? '').trim();
+        hilog.info(DOMAIN, TAG, '[%{public}s] API ok latest=%{public}s current=%{public}s hasUpdate=%{public}s notesLen=%{public}d',
+          label, latestVersion, current, hasUpdate ? 'true' : 'false', notes.length);
+        return {
+          success: true, hasUpdate, currentVersion: current, latestVersion, releaseUrl,
+          releaseNotes: notes, publishedAt, errorMessage: ''
+        };
+      } catch (err) {
+        lastError = formatHttpError(err as Object);
+        hilog.warn(DOMAIN, TAG, '[%{public}s] API error: %{public}s', label, lastError);
+      } finally {
+        req.destroy();
+      }
+    }
+    return this.failure(current, lastError);
   }
 
   private async fetchGitHubAtomFeed(usingProxy: boolean | http.HttpProxy, label: string): Promise<UpdateCheckResult> {
     const current = APP_VERSION_NAME;
-    const req = http.createHttp();
-    try {
-      const resp = await req.request(GITHUB_RELEASES_ATOM_URL, {
-        method: http.RequestMethod.GET,
-        connectTimeout: 8000,
-        readTimeout: 10000,
-        expectDataType: http.HttpDataType.STRING,
-        usingProxy: usingProxy,
-        header: {
-          'Accept': 'application/atom+xml, application/xml, text/xml',
-          'User-Agent': `ClashVia/${current}`
+    let lastError = 'Update check failed';
+    const repositories = this.repositoryCandidates();
+    for (let candidateIndex = 0; candidateIndex < repositories.length; candidateIndex++) {
+      const repository = repositories[candidateIndex];
+      const req = http.createHttp();
+      try {
+        const resp = await req.request(buildGitHubReleasesAtom(repository), {
+          method: http.RequestMethod.GET,
+          connectTimeout: 8000,
+          readTimeout: 10000,
+          expectDataType: http.HttpDataType.STRING,
+          usingProxy: usingProxy,
+          header: {
+            'Accept': 'application/atom+xml, application/xml, text/xml',
+            'User-Agent': `ClashVia/${current}`
+          }
+        });
+        if (resp.responseCode < 200 || resp.responseCode >= 300) {
+          lastError = `HTTP ${resp.responseCode}`;
+          hilog.warn(DOMAIN, TAG, '[%{public}s] Atom HTTP %{public}d repository=%{public}s',
+            label, resp.responseCode, repository);
+          continue;
         }
-      });
 
-      if (resp.responseCode < 200 || resp.responseCode >= 300) {
-        hilog.warn(DOMAIN, TAG, '[%{public}s] Atom HTTP %{public}d', label, resp.responseCode);
-        return makeFailure(current, `HTTP ${resp.responseCode}`);
-      }
-
-      const xmlText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
-      const entryMatch = xmlText.match(/<entry[^>]*>([\s\S]*?)<\/entry>/);
-      if (!entryMatch || entryMatch.length < 2) {
-        hilog.warn(DOMAIN, TAG, '[%{public}s] Atom no <entry> found', label);
-        return makeFailure(current, 'Empty Atom feed');
-      }
-      const entry = entryMatch[1];
-
-      let releaseUrl = GITHUB_RELEASES_PAGE_URL;
-      let latestVersion = '';
-      const linkMatch = entry.match(/<link[^>]+href="([^"]+)"/);
-      if (linkMatch && linkMatch.length > 1) {
-        const href = linkMatch[1].trim();
-        if (href.startsWith('http')) {
-          releaseUrl = href;
+        const xmlText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+        const entryMatch = xmlText.match(/<entry[^>]*>([\s\S]*?)<\/entry>/);
+        if (!entryMatch || entryMatch.length < 2) {
+          lastError = 'Empty Atom feed';
+          continue;
         }
-        latestVersion = normalizeVersionTag(extractTagFromUrl(href));
-      }
-
-      if (latestVersion.length === 0) {
-        const idMatch = entry.match(/<id>([^<]+)<\/id>/);
-        if (idMatch && idMatch.length > 1) {
-          const idParts = idMatch[1].trim().split('/');
-          if (idParts.length > 0) {
-            latestVersion = normalizeVersionTag(idParts[idParts.length - 1]);
+        const entry = entryMatch[1];
+        let releaseUrl = buildGitHubReleasesPage(repository);
+        let latestVersion = '';
+        const linkMatch = entry.match(/<link[^>]+href="([^"]+)"/);
+        if (linkMatch && linkMatch.length > 1) {
+          const href = linkMatch[1].trim();
+          let absolute = href;
+          if (href.startsWith('/')) {
+            absolute = `${GITHUB_WEB_BASE_URL}${href}`;
+          }
+          if (absolute.startsWith('http')) {
+            if (this.rememberRepository(absolute).length === 0) {
+              lastError = 'Unexpected repository identity';
+              continue;
+            }
+            releaseUrl = absolute;
+          }
+          latestVersion = normalizeVersionTag(extractTagFromUrl(href));
+        }
+        if (latestVersion.length === 0) {
+          const idMatch = entry.match(/<id>([^<]+)<\/id>/);
+          if (idMatch && idMatch.length > 1) {
+            const idParts = idMatch[1].trim().split('/');
+            latestVersion = normalizeVersionTag(idParts[idParts.length - 1] ?? '');
           }
         }
+        if (latestVersion.length === 0) {
+          lastError = 'Empty Atom release tag';
+          continue;
+        }
+        let publishedAt = '';
+        const updMatch = entry.match(/<updated>([^<]+)<\/updated>/);
+        if (updMatch && updMatch.length > 1) { publishedAt = updMatch[1].trim(); }
+        let notes = '';
+        const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/);
+        if (contentMatch && contentMatch.length > 1) { notes = htmlToMarkdownReleaseNotes(contentMatch[1]); }
+        if (latestVersion.includes('-')) {
+          lastError = 'Preview release';
+          continue;
+        }
+        const hasUpdate = compareSemver(latestVersion, current) > 0;
+        hilog.info(DOMAIN, TAG, '[%{public}s] Atom ok latest=%{public}s current=%{public}s hasUpdate=%{public}s notesLen=%{public}d',
+          label, latestVersion, current, hasUpdate ? 'true' : 'false', notes.length);
+        return {
+          success: true, hasUpdate, currentVersion: current, latestVersion, releaseUrl,
+          releaseNotes: notes, publishedAt, errorMessage: ''
+        };
+      } catch (err) {
+        lastError = formatHttpError(err as Object);
+        hilog.warn(DOMAIN, TAG, '[%{public}s] Atom error: %{public}s', label, lastError);
+      } finally {
+        req.destroy();
       }
-
-      if (latestVersion.length === 0) {
-        hilog.warn(DOMAIN, TAG, '[%{public}s] Atom empty release tag', label);
-        return makeFailure(current, 'Empty Atom release tag');
-      }
-
-      let publishedAt = '';
-      const updMatch = entry.match(/<updated>([^<]+)<\/updated>/);
-      if (updMatch && updMatch.length > 1) {
-        publishedAt = updMatch[1].trim();
-      }
-
-      let notes = '';
-      const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/);
-      if (contentMatch && contentMatch.length > 1) {
-        notes = htmlToMarkdownReleaseNotes(contentMatch[1]);
-      }
-
-      if (latestVersion.includes('-')) { return makeFailure(current, 'Preview release'); }
-      const hasUpdate = compareSemver(latestVersion, current) > 0;
-      hilog.info(DOMAIN, TAG, '[%{public}s] Atom ok latest=%{public}s current=%{public}s hasUpdate=%{public}s notesLen=%{public}d',
-        label, latestVersion, current, hasUpdate ? 'true' : 'false', notes.length);
-
-      return {
-        success: true,
-        hasUpdate,
-        currentVersion: current,
-        latestVersion,
-        releaseUrl,
-        releaseNotes: notes,
-        publishedAt,
-        errorMessage: ''
-      };
-    } catch (err) {
-      const msg = formatHttpError(err as Object);
-      hilog.warn(DOMAIN, TAG, '[%{public}s] Atom error: %{public}s', label, msg);
-      return makeFailure(current, msg);
-    } finally {
-      req.destroy();
     }
+    return this.failure(current, lastError);
   }
 
   private async fetchGitHubWebLatest(usingProxy: boolean | http.HttpProxy, label: string): Promise<UpdateCheckResult> {
     const current = APP_VERSION_NAME;
-    const req = http.createHttp();
-    try {
-      const resp = await req.request(GITHUB_WEB_LATEST_RELEASE_URL, {
-        method: http.RequestMethod.GET,
-        connectTimeout: 8000,
-        readTimeout: 10000,
-        expectDataType: http.HttpDataType.STRING,
-        usingProxy: usingProxy,
-        header: {
-          'Accept': 'application/json',
-          'User-Agent': `ClashVia/${current}`
-        }
-      });
-
-      if (resp.responseCode >= 300 && resp.responseCode < 400) {
-        const location = extractLocationHeader(resp.header);
-        const tagFromLoc = normalizeVersionTag(extractTagFromUrl(location));
-        if (tagFromLoc.length > 0) {
-          const hasUpdate = compareSemver(tagFromLoc, current) > 0;
-          const releaseUrl = location.startsWith('http') ? location : `${GITHUB_WEB_BASE_URL}${location}`;
-          hilog.info(DOMAIN, TAG, '[%{public}s] Web redirect ok latest=%{public}s', label, tagFromLoc);
-          return {
-            success: true,
-            hasUpdate,
-            currentVersion: current,
-            latestVersion: tagFromLoc,
-            releaseUrl,
-            releaseNotes: '',
-            publishedAt: '',
-            errorMessage: ''
-          };
-        }
-      }
-
-      if (resp.responseCode < 200 || resp.responseCode >= 300) {
-        hilog.warn(DOMAIN, TAG, '[%{public}s] Web HTTP %{public}d', label, resp.responseCode);
-        return makeFailure(current, `HTTP ${resp.responseCode}`);
-      }
-
-      const rawText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
-      let latestVersion = '';
-      let releaseUrl = GITHUB_RELEASES_PAGE_URL;
-
+    let lastError = 'Update check failed';
+    const repositories = this.repositoryCandidates();
+    for (let candidateIndex = 0; candidateIndex < repositories.length; candidateIndex++) {
+      const repository = repositories[candidateIndex];
+      const req = http.createHttp();
       try {
-        const parsed = JSON.parse(rawText) as GitHubWebLatestPayload;
-        latestVersion = normalizeVersionTag(parsed.tag_name ?? '');
-        const upd = (parsed.update_url ?? '').trim();
-        if (upd.length > 0) {
-          releaseUrl = upd.startsWith('http') ? upd : `${GITHUB_WEB_BASE_URL}${upd}`;
+        const resp = await req.request(buildGitHubWebLatestRelease(repository), {
+          method: http.RequestMethod.GET,
+          connectTimeout: 8000,
+          readTimeout: 10000,
+          expectDataType: http.HttpDataType.STRING,
+          usingProxy: usingProxy,
+          header: {
+            'Accept': 'text/html, application/json',
+            'User-Agent': `ClashVia/${current}`
+          }
+        });
+
+        if (resp.responseCode >= 300 && resp.responseCode < 400) {
+          const location = extractLocationHeader(resp.header);
+          if (location.length > 0) {
+            const absolute = location.startsWith('http') ? location : `${GITHUB_WEB_BASE_URL}${location}`;
+            if (this.rememberRepository(absolute).length === 0) {
+              lastError = 'Unexpected repository identity';
+              continue;
+            }
+            const tagFromLoc = normalizeVersionTag(extractTagFromUrl(absolute));
+            if (tagFromLoc.length > 0) {
+              const hasUpdate = compareSemver(tagFromLoc, current) > 0;
+              hilog.info(DOMAIN, TAG, '[%{public}s] Web redirect ok latest=%{public}s', label, tagFromLoc);
+              return {
+                success: true, hasUpdate, currentVersion: current, latestVersion: tagFromLoc,
+                releaseUrl: absolute, releaseNotes: '', publishedAt: '', errorMessage: ''
+              };
+            }
+          }
         }
-      } catch (jsonErr) {
-        const m = rawText.match(/\/releases\/tag\/([^"'\s<>/?#]+)/);
-        if (m && m.length > 1) {
-          latestVersion = normalizeVersionTag(m[1]);
-          releaseUrl = `${GITHUB_RELEASES_PAGE_URL}/tag/${m[1]}`;
+
+        if (resp.responseCode < 200 || resp.responseCode >= 300) {
+          lastError = `HTTP ${resp.responseCode}`;
+          hilog.warn(DOMAIN, TAG, '[%{public}s] Web HTTP %{public}d repository=%{public}s',
+            label, resp.responseCode, repository);
+          continue;
         }
+
+        const rawText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+        let latestVersion = '';
+        let releaseUrl = buildGitHubReleasesPage(repository);
+        let identityOk = true;
+        try {
+          const parsed = JSON.parse(rawText) as GitHubWebLatestPayload;
+          latestVersion = normalizeVersionTag(parsed.tag_name ?? '');
+          const upd = (parsed.update_url ?? '').trim();
+          if (upd.length > 0) {
+            const absolute = upd.startsWith('http') ? upd : `${GITHUB_WEB_BASE_URL}${upd}`;
+            if (this.rememberRepository(absolute).length === 0) {
+              identityOk = false;
+            } else {
+              releaseUrl = absolute;
+            }
+          }
+        } catch (jsonErr) {
+          const canonical = rawText.match(/https:\/\/github\.com\/[^"'\s<>]+\/[^"'\s<>]+\/releases\/tag\/[^"'\s<>/?#]+/);
+          if (canonical && canonical.length > 0) {
+            if (this.rememberRepository(canonical[0]).length === 0) {
+              identityOk = false;
+            } else {
+              releaseUrl = canonical[0];
+            }
+          }
+          const tagMatch = rawText.match(/\/releases\/tag\/([^"'\s<>/?#]+)/);
+          if (tagMatch && tagMatch.length > 1) {
+            latestVersion = normalizeVersionTag(tagMatch[1]);
+          }
+        }
+        if (!identityOk) {
+          lastError = 'Unexpected repository identity';
+          hilog.warn(DOMAIN, TAG, '[%{public}s] Web ignored untrusted repository identity', label);
+          continue;
+        }
+        if (latestVersion.length === 0) {
+          lastError = 'Empty release tag';
+          continue;
+        }
+        const hasUpdate = compareSemver(latestVersion, current) > 0;
+        hilog.info(DOMAIN, TAG, '[%{public}s] Web ok latest=%{public}s current=%{public}s hasUpdate=%{public}s',
+          label, latestVersion, current, hasUpdate ? 'true' : 'false');
+        return {
+          success: true, hasUpdate, currentVersion: current, latestVersion, releaseUrl,
+          releaseNotes: '', publishedAt: '', errorMessage: ''
+        };
+      } catch (err) {
+        lastError = formatHttpError(err as Object);
+        hilog.warn(DOMAIN, TAG, '[%{public}s] Web error: %{public}s', label, lastError);
+      } finally {
+        req.destroy();
       }
-
-      if (latestVersion.length === 0) {
-        hilog.warn(DOMAIN, TAG, '[%{public}s] Web empty release tag', label);
-        return makeFailure(current, 'Empty release tag');
-      }
-
-      const hasUpdate = compareSemver(latestVersion, current) > 0;
-      hilog.info(DOMAIN, TAG, '[%{public}s] Web ok latest=%{public}s current=%{public}s hasUpdate=%{public}s',
-        label, latestVersion, current, hasUpdate ? 'true' : 'false');
-
-      return {
-        success: true,
-        hasUpdate,
-        currentVersion: current,
-        latestVersion,
-        releaseUrl,
-        releaseNotes: '',
-        publishedAt: '',
-        errorMessage: ''
-      };
-    } catch (err) {
-      const msg = formatHttpError(err as Object);
-      hilog.warn(DOMAIN, TAG, '[%{public}s] Web error: %{public}s', label, msg);
-      return makeFailure(current, msg);
-    } finally {
-      req.destroy();
     }
+    return this.failure(current, lastError);
   }
 
   async checkForUpdates(localProxy?: UpdateProxyConfig, beta: boolean = false): Promise<UpdateCheckResult> {
     if (localProxy !== undefined && localProxy.port > 0) {
       hilog.info(DOMAIN, TAG, 'Checking updates via local Clash proxy %{public}s:%{public}d', localProxy.host, localProxy.port);
       const httpProxy = buildHttpProxy(localProxy);
-
       const proxyApi = await this.fetchGitHubApi(httpProxy, 'proxy-api', beta);
-      if (proxyApi.success) {
-        return proxyApi;
-      }
-
-      // The latest-release web page and feed cannot reliably identify prereleases.
+      if (proxyApi.success) { return proxyApi; }
       if (beta) { return this.fetchGitHubApi(false, 'direct-api', true); }
       const proxyAtom = await this.fetchGitHubAtomFeed(httpProxy, 'proxy-atom');
-      if (proxyAtom.success) {
-        return proxyAtom;
-      }
-
+      if (proxyAtom.success) { return proxyAtom; }
       const proxyWeb = await this.fetchGitHubWebLatest(httpProxy, 'proxy-web');
-      if (proxyWeb.success) {
-        return proxyWeb;
-      }
-
+      if (proxyWeb.success) { return proxyWeb; }
       const directApi = await this.fetchGitHubApi(false, 'direct-api', beta);
-      if (directApi.success) {
-        return directApi;
-      }
-
+      if (directApi.success) { return directApi; }
       const directAtom = await this.fetchGitHubAtomFeed(false, 'direct-atom');
-      if (directAtom.success) {
-        return directAtom;
-      }
-
+      if (directAtom.success) { return directAtom; }
       const directWeb = await this.fetchGitHubWebLatest(false, 'direct-web');
-      if (directWeb.success) {
-        return directWeb;
-      }
-
-      if (proxyAtom.errorMessage.length > 0) {
-        return proxyAtom;
-      }
+      if (directWeb.success) { return directWeb; }
+      if (proxyAtom.errorMessage.length > 0) { return proxyAtom; }
       return proxyApi.errorMessage.length > 0 ? proxyApi : proxyWeb;
     }
 
     hilog.info(DOMAIN, TAG, 'Checking updates directly (VPN off / no local proxy)');
     const sysApi = await this.fetchGitHubApi(true, 'sys-api', beta);
-    if (sysApi.success || beta) {
-      return sysApi;
-    }
-
+    if (sysApi.success || beta) { return sysApi; }
     const sysAtom = await this.fetchGitHubAtomFeed(true, 'sys-atom');
-    if (sysAtom.success) {
-      return sysAtom;
-    }
-
+    if (sysAtom.success) { return sysAtom; }
     const sysWeb = await this.fetchGitHubWebLatest(true, 'sys-web');
-    if (sysWeb.success) {
-      return sysWeb;
-    }
-
-    if (sysAtom.errorMessage.length > 0) {
-      return sysAtom;
-    }
+    if (sysWeb.success) { return sysWeb; }
+    if (sysAtom.errorMessage.length > 0) { return sysAtom; }
     return sysApi.errorMessage.length > 0 ? sysApi : sysWeb;
   }
 }

@@ -5,6 +5,10 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   AccessControlMode,
   AppPreferences,
+  BackgroundMode,
+  CustomAppRecord,
+  DEFAULT_BACKGROUND_DARK_COLOR,
+  DEFAULT_BACKGROUND_LIGHT_COLOR,
   DEFAULT_CONTROLLER_PORT,
   DEFAULT_TEST_URL,
   LanguageMode,
@@ -23,9 +27,28 @@ import { normalizeStoredLanguageMode } from './LocaleService';
 const DOMAIN = 0x0000;
 const TAG = 'ClashStorage';
 
+function parseBackgroundMode(raw: string | undefined, fallback: BackgroundMode): BackgroundMode {
+  if (raw === 'gradient' || raw === 'default' || raw === 'color' || raw === 'image') {
+    return raw as BackgroundMode;
+  }
+  return fallback;
+}
+
+function parseBackgroundColor(raw: string | undefined, fallback: string): string {
+  if (raw === undefined) { return fallback; }
+  const color = raw.trim().toUpperCase();
+  return /^#[0-9A-F]{6}$/.test(color) ? color : fallback;
+}
+
 interface SerializedPreferences {
   themeMode?: string;
   colorfulBackground?: boolean;
+  backgroundLightMode?: string;
+  backgroundDarkMode?: string;
+  backgroundLightColor?: string;
+  backgroundDarkColor?: string;
+  backgroundLightImage?: string;
+  backgroundDarkImage?: string;
   liquidGlass?: boolean;
   transparency?: number;
   languageMode?: string;
@@ -54,6 +77,7 @@ interface SerializedNetwork {
   accessControlMode?: string;
   accessControlPackages?: string[];
   customPackages?: string[];
+  customAppRecords?: CustomAppRecord[];
 }
 
 interface SerializedOverride {
@@ -292,6 +316,22 @@ export class StorageService {
     try {
       const p = JSON.parse(raw) as SerializedPreferences;
       if (typeof p.colorfulBackground === 'boolean') { out.colorfulBackground = p.colorfulBackground; }
+      const legacyMode: BackgroundMode = p.colorfulBackground === false ? 'default' : 'gradient';
+      out.backgroundLightMode = parseBackgroundMode(p.backgroundLightMode, legacyMode);
+      out.backgroundDarkMode = parseBackgroundMode(p.backgroundDarkMode, legacyMode);
+      out.backgroundLightColor = parseBackgroundColor(p.backgroundLightColor, DEFAULT_BACKGROUND_LIGHT_COLOR);
+      out.backgroundDarkColor = parseBackgroundColor(p.backgroundDarkColor, DEFAULT_BACKGROUND_DARK_COLOR);
+      const lightImage = (p.backgroundLightImage ?? '').trim();
+      const darkImage = (p.backgroundDarkImage ?? '').trim();
+      const backgroundDir = `${this.filesDir}/backgrounds/`;
+      out.backgroundLightImage = lightImage.startsWith(backgroundDir) && fs.accessSync(lightImage) ? lightImage : '';
+      out.backgroundDarkImage = darkImage.startsWith(backgroundDir) && fs.accessSync(darkImage) ? darkImage : '';
+      if (out.backgroundLightMode === 'image' && out.backgroundLightImage.length === 0) {
+        out.backgroundLightMode = 'gradient';
+      }
+      if (out.backgroundDarkMode === 'image' && out.backgroundDarkImage.length === 0) {
+        out.backgroundDarkMode = 'gradient';
+      }
       if (typeof p.transparency === 'number' && Number.isFinite(p.transparency)) {
         out.transparency = Math.max(0, Math.min(100, Math.round(p.transparency)));
       }
@@ -347,7 +387,13 @@ export class StorageService {
   savePreferences(pref: AppPreferences): void {
     const data: SerializedPreferences = {
       themeMode: pref.themeMode,
-      colorfulBackground: pref.colorfulBackground,
+      colorfulBackground: pref.backgroundLightMode === 'gradient' || pref.backgroundDarkMode === 'gradient',
+      backgroundLightMode: pref.backgroundLightMode,
+      backgroundDarkMode: pref.backgroundDarkMode,
+      backgroundLightColor: pref.backgroundLightColor,
+      backgroundDarkColor: pref.backgroundDarkColor,
+      backgroundLightImage: pref.backgroundLightImage,
+      backgroundDarkImage: pref.backgroundDarkImage,
       liquidGlass: pref.liquidGlass,
       transparency: pref.transparency,
       languageMode: pref.languageMode,
@@ -423,6 +469,23 @@ export class StorageService {
         }
         out.customPackages = cp;
       }
+      if (Array.isArray(p.customAppRecords)) {
+        const records: CustomAppRecord[] = [];
+        for (let i = 0; i < p.customAppRecords.length && records.length < 1000; i++) {
+          const item = p.customAppRecords[i];
+          if (!item || typeof item.bundleName !== 'string' || typeof item.name !== 'string' ||
+              typeof item.developer !== 'string') { continue; }
+          const bundle = item.bundleName.trim();
+          if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(bundle)) { continue; }
+          let iconUrl = typeof item.iconUrl === 'string' ? item.iconUrl.trim() : '';
+          if (!(iconUrl.startsWith('https://') || iconUrl.startsWith('http://')) || iconUrl.length > 500) {
+            iconUrl = '';
+          }
+          records.push({ bundleName: bundle, name: item.name.trim().slice(0, 100),
+            developer: item.developer.trim().slice(0, 100), iconUrl: iconUrl });
+        }
+        out.customAppRecords = records;
+      }
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'parse network failed');
     }
@@ -440,7 +503,8 @@ export class StorageService {
       stackMode: net.stackMode,
       accessControlMode: net.accessControlMode,
       accessControlPackages: net.accessControlPackages,
-      customPackages: net.customPackages
+      customPackages: net.customPackages,
+      customAppRecords: net.customAppRecords
     };
     this.writeTextFile(`${this.filesDir}/config/network.json`, JSON.stringify(data));
   }
