@@ -25,6 +25,14 @@
 
 ## 界面设计
 
+<table>
+  <tr><th width="25%">手机</th><th width="75%">平板 / PC / 2in1</th></tr>
+  <tr>
+    <td align="center"><a href="docs/screenshots/phone.png"><img src="docs/screenshots/phone.png" alt="Clash Via 手机竖屏仪表盘" width="100%"></a></td>
+    <td align="center"><a href="docs/screenshots/desktop.png"><img src="docs/screenshots/desktop.png" alt="Clash Via 平板、PC 和 2in1 横屏仪表盘" width="100%"></a></td>
+  </tr>
+</table>
+
 ### 随窗口宽度切换布局
 
 | 使用场景 | 导航与布局 |
