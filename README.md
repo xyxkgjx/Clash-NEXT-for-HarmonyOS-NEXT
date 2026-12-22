@@ -8,7 +8,7 @@
 
 [![Platform](https://img.shields.io/badge/HarmonyOS%20NEXT-5.0%2B%20(API%2012%2B)-0A59F7?style=flat-square)](https://developer.huawei.com/)
 [![Core](https://img.shields.io/badge/Core-Mihomo-10B981?style=flat-square)](https://github.com/MetaCubeX/mihomo)
-[![Release](https://img.shields.io/badge/Release-v1.1.0-2563EB?style=flat-square)](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases)
+[![Release](https://img.shields.io/badge/Release-v1.1.1-2563EB?style=flat-square)](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0-orange?style=flat-square)](LICENSE)
 
 </div>
@@ -73,11 +73,11 @@
 
 ## 安装说明
 
-> 由于网络代理工具无法上架华为鸿蒙应用市场，纯血鸿蒙对外部 `.hap` 要求绑定目标设备 UDID 签名后方可通过 `hdc` 安装，因此 Releases 仅提供 **纯净未签名安装包 `Clash-Via-v1.1.0-unsigned.hap`**。可任选以下 4 种方式安装：
+> 由于网络代理工具无法上架华为鸿蒙应用市场，纯血鸿蒙对外部 `.hap` 要求绑定目标设备 UDID 签名后方可通过 `hdc` 安装，因此 Releases 仅提供 **纯净未签名安装包 `Clash-Via-v1.1.1-unsigned.hap`**。可任选以下 4 种方式安装：
 
 ### 方式一：使用开源软件一键签名安装（推荐普通用户）
 适合不安装 DevEco Studio 的用户，通过开源鸿蒙侧载签名工具完成一键签名与安装：
-1. 从 [Releases v1.1.0](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.1.0) 下载 `Clash-Via-v1.1.0-unsigned.hap`；
+1. 从 [Releases v1.1.1](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.1.1) 下载 `Clash-Via-v1.1.1-unsigned.hap`；
 2. 设备开启 **开发者模式** 与 **USB 调试 / 无线调试**，连接到电脑；
 3. 下载社区开源一键签名安装工具（如 GitHub 搜索支持 HarmonyOS NEXT 的开源 **Install-HAP / 鸿蒙自签名安装器** 或 `hap-sign-tool` 图形封装工具），在工具内登录华为开发者账号并选择本地 `.hap`，即可自动完成 UDID 绑定、申请证书签名并一键 `hdc install` 到设备。
 
@@ -90,11 +90,11 @@
    ```
 
 ### 方式三：手动下载未签名 HAP 自签名并用 hdc 安装
-1. 前往 [Releases v1.1.0](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.1.0) 下载 `Clash-Via-v1.1.0-unsigned.hap` 及校验文件 `SHA256SUMS.txt`；
-2. 使用华为开发者账号在 [AppGallery Connect](https://developer.huawei.com/) 或 DevEco Studio 中为目标设备 UDID 签发调试证书与 Profile（`.p12` / `.cer` / `.p7b`），利用 `hap-sign-tool` 对 `.hap` 完成签名得到 `Clash-Via-v1.1.0-signed.hap`；
+1. 前往 [Releases v1.1.1](https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT/releases/tag/v1.1.1) 下载 `Clash-Via-v1.1.1-unsigned.hap` 及校验文件 `SHA256SUMS.txt`；
+2. 使用华为开发者账号在 [AppGallery Connect](https://developer.huawei.com/) 或 DevEco Studio 中为目标设备 UDID 签发调试证书与 Profile（`.p12` / `.cer` / `.p7b`），利用 `hap-sign-tool` 对 `.hap` 完成签名得到 `Clash-Via-v1.1.1-signed.hap`；
 3. 连接设备（USB 或无线 `hdc tconn <设备IP>:<端口>`）后运行安装：
    ```bash
-   hdc install -r Clash-Via-v1.1.0-signed.hap
+   hdc install -r Clash-Via-v1.1.1-signed.hap
    ```
 
 ### 方式四：从源码通过 DevEco Studio 编译运行
