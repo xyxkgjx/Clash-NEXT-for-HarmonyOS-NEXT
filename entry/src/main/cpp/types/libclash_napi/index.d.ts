@@ -13,6 +13,8 @@ export interface ValidateConfigResult {
   ruleCount: number;
 }
 
+export const previewAsync: (input: string) => Promise<string>;
+export const cancelPreview: () => number;
 export const backupAsync: (password: string, input: string, encrypt: boolean) => Promise<string>;
 export const initCore: (homeDir: string, versionName: string) => number;
 export const startCore: (paramsJson: string) => string;

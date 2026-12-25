@@ -273,13 +273,15 @@ export class ClashApiService {
 
   async fetchProxies(mode: TunnelMode): Promise<ProxiesFetchResult> {
     const res = await this.requestJson(http.RequestMethod.GET, '/proxies', '', 3000);
+    return this.parseProxies(res.ok ? res.body : '', mode);
+  }
+
+  parseProxies(body: string, mode: TunnelMode): ProxiesFetchResult {
     const groups: ProxyGroup[] = [];
     const nodeMap: Record<string, ProxyNode> = {};
-    if (!res.ok || res.body.length === 0) {
-      return { groups, nodeMap };
-    }
+    if (!body) { return { groups, nodeMap }; }
     try {
-      const parsed = JSON.parse(res.body) as RawProxiesResponse;
+      const parsed = JSON.parse(body) as RawProxiesResponse;
       const rawMap = parsed.proxies;
       if (!rawMap) {
         return { groups, nodeMap };
@@ -293,7 +295,7 @@ export class ClashApiService {
         if (entry.history && entry.history.length > 0) {
           const last = entry.history[entry.history.length - 1];
           if (last.delay !== undefined) {
-            delay = last.delay;
+            delay = last.delay > 0 ? last.delay : -1;
           }
         }
         nodeMap[name] = {
@@ -389,7 +391,7 @@ export class ClashApiService {
     const encodedUrl = encodeURIComponent(url);
     const res = await this.requestJson(
       http.RequestMethod.GET,
-      `/group/${encodedGroup}/delay?timeout=${timeoutMs}&url=${encodedUrl}`,
+      `/group/${encodedGroup}/delay?timeout=${timeoutMs}&url=${encodedUrl}&keep-fixed=true`,
       '',
       timeoutMs + 3000
     );
@@ -559,6 +561,17 @@ export class ClashApiService {
       info.auth = Array.isArray(auth) && auth.length > 0;
     } catch (err) { info.port = -1; }
     return info;
+  }
+
+  async fetchUnifiedDelay(): Promise<string> {
+    const res = await this.requestJson(http.RequestMethod.GET, '/configs', '', 1500);
+    if (!res.ok) { return ''; }
+    try {
+      const cfg = JSON.parse(res.body) as Record<string, Object>;
+      const value = cfg['unified-delay'];
+      if (typeof value === 'boolean') { return value ? 'true' : 'false'; }
+    } catch (err) { return ''; }
+    return '';
   }
 
   async fetchLocalProxyPort(): Promise<number> {

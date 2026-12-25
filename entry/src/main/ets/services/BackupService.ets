@@ -27,7 +27,7 @@ const MAX_BACKGROUND_BYTES = 8 * 1024 * 1024;
 const MAX_BACKGROUND_BASE64_CHARS = 11 * 1024 * 1024;
 const BACKGROUND_PREF_KEYS: string[] = [
   'backgroundLightMode', 'backgroundDarkMode', 'backgroundLightColor', 'backgroundDarkColor',
-  'backgroundLightImage', 'backgroundDarkImage'
+  'backgroundLightImage', 'backgroundDarkImage', 'powerSaving'
 ];
 
 function checkSettings(value: Object, defaults: Object, optionalKeys: string[] = []): void {
@@ -163,9 +163,14 @@ export async function previewBackup(context: common.UIAbilityContext, password: 
       !Array.isArray(data.profiles) || !Array.isArray(data.documents) || data.profiles.length > 500 ||
       data.profiles.length !== data.documents.length) { throw new Error('archive'); }
   checkSettings(data.preferences, new AppPreferences(), BACKGROUND_PREF_KEYS);
+  if (data.preferences.powerSaving === undefined) { data.preferences.powerSaving = true; }
   checkSettings(data.network, new NetworkSettings(), ['customAppRecords']);
-  checkSettings(data.override, new OverrideSettings());
-  checkSettings(data.meta, new MetaFeatureSettings());
+  checkSettings(data.override, new OverrideSettings(), ['oneClickDns', 'dnsProxyNameserver']);
+  checkSettings(data.meta, new MetaFeatureSettings(), ['delayDefaultsV3', 'unifiedDelay']);
+  if (data.meta.delayDefaultsV3 !== true || data.meta.unifiedDelay === undefined) {
+    data.meta.unifiedDelay = 'true';
+    data.meta.delayDefaultsV3 = true;
+  }
   const hadLightMode: boolean = data.preferences.backgroundLightMode !== undefined;
   const hadDarkMode: boolean = data.preferences.backgroundDarkMode !== undefined;
   const legacyColorful: boolean = data.preferences.colorfulBackground !== false;
@@ -175,7 +180,8 @@ export async function previewBackup(context: common.UIAbilityContext, password: 
   checkBackgroundImages(data.backgroundImages);
   for (let i = 0; i < data.profiles.length; i++) {
     const item = data.profiles[i];
-    if (!item || typeof item.active !== 'boolean' || !Number.isFinite(item.updatedAt) ||
+    if (!item || (item.presetDns !== undefined && typeof item.presetDns !== 'boolean') ||
+        typeof item.active !== 'boolean' || !Number.isFinite(item.updatedAt) ||
         !Number.isFinite(item.updateIntervalMin) || typeof item.name !== 'string' || !item.name || typeof item.url !== 'string' ||
         (item.type !== 'url' && item.type !== 'file') || typeof data.documents[i] !== 'string' ||
         !data.documents[i].trim()) { throw new Error('profile'); }

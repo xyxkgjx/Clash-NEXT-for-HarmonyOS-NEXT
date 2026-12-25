@@ -8,6 +8,7 @@ package main
 import "C"
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -42,50 +43,40 @@ import (
 )
 
 type startParams struct {
-	ConfigPath     string `json:"configPath"`
-	OverrideJson   string `json:"overrideJson"`
-	MetaJson       string `json:"metaJson"`
-	TunFd          int    `json:"tunFd"`
-	TunStack       string `json:"tunStack"`
-	Gateway        string `json:"gateway"`
-	Portal         string `json:"portal"`
-	Dns            string `json:"dns"`
-	Mtu            uint32 `json:"mtu"`
-	ControllerAddr string `json:"controllerAddr"`
-	Secret         string `json:"secret"`
-	DnsHijack      bool   `json:"dnsHijack"`
-	Mode           string `json:"mode"`
+	InspectDNS     bool
+	ChoicesJson    string
+	TestUrl        string
+	Names          []string
+	SystemDNS      []string `json:"systemDns"`
+	ConfigPath     string   `json:"configPath"`
+	OverrideJson   string   `json:"overrideJson"`
+	MetaJson       string   `json:"metaJson"`
+	TunFd          int      `json:"tunFd"`
+	TunStack       string   `json:"tunStack"`
+	Gateway        string   `json:"gateway"`
+	Portal         string   `json:"portal"`
+	Dns            string   `json:"dns"`
+	Mtu            uint32   `json:"mtu"`
+	ControllerAddr string   `json:"controllerAddr"`
+	Secret         string   `json:"secret"`
+	DnsHijack      bool     `json:"dnsHijack"`
+	Mode           string   `json:"mode"`
 }
 
 type overridePayload struct {
-	HttpPort             int    `json:"httpPort"`
-	SocksPort            int    `json:"socksPort"`
-	MixedPort            int    `json:"mixedPort"`
-	RedirectPort         int    `json:"redirectPort"`
-	TproxyPort           int    `json:"tproxyPort"`
-	Authentication       string `json:"authentication"`
-	AllowLan             string `json:"allowLan"`
-	Ipv6                 string `json:"ipv6"`
-	BindAddress          string `json:"bindAddress"`
-	LogLevel             string `json:"logLevel"`
-	ControllerPort       int    `json:"controllerPort"`
-	Hosts                string `json:"hosts"`
-	DnsEnable            string `json:"dnsEnable"`
-	DnsPreferH3          string `json:"dnsPreferH3"`
-	DnsListen            string `json:"dnsListen"`
-	DnsIpv6              string `json:"dnsIpv6"`
-	DnsUseHosts          string `json:"dnsUseHosts"`
-	DnsEnhancedMode      string `json:"dnsEnhancedMode"`
-	AppendSystemDns      bool   `json:"appendSystemDns"`
-	DnsNameserver        string `json:"dnsNameserver"`
-	DnsFallback          string `json:"dnsFallback"`
-	DnsDefaultNameserver string `json:"dnsDefaultNameserver"`
-	FakeIpFilter         string `json:"fakeIpFilter"`
-	FakeIpFilterMode     string `json:"fakeIpFilterMode"`
-	DnsFallbackGeoip     string `json:"dnsFallbackGeoip"`
-	DnsFallbackGeoipCode string `json:"dnsFallbackGeoipCode"`
-	DnsFallbackDomain    string `json:"dnsFallbackDomain"`
-	DnsFallbackIpcidr    string `json:"dnsFallbackIpcidr"`
+	HttpPort       int    `json:"httpPort"`
+	SocksPort      int    `json:"socksPort"`
+	MixedPort      int    `json:"mixedPort"`
+	RedirectPort   int    `json:"redirectPort"`
+	TproxyPort     int    `json:"tproxyPort"`
+	Authentication string `json:"authentication"`
+	AllowLan       string `json:"allowLan"`
+	Ipv6           string `json:"ipv6"`
+	BindAddress    string `json:"bindAddress"`
+	LogLevel       string `json:"logLevel"`
+	ControllerPort int    `json:"controllerPort"`
+	Hosts          string `json:"hosts"`
+	dnsOverrides
 }
 
 type metaPayload struct {
@@ -265,21 +256,6 @@ func registerOhosRoutes() {
 	})
 }
 
-func splitCSV(s string) []string {
-	if strings.TrimSpace(s) == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		t := strings.TrimSpace(p)
-		if t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
 func hasGeoIPDat() bool {
 	p := Cst.Path.GeoIP()
 	if p == "" {
@@ -309,7 +285,7 @@ func applySniffProto(rawCfg *config.RawConfig, proto, portsCSV, overrideStr stri
 	rawCfg.Sniffer.Sniff[proto] = sc
 }
 
-func applyOverrides(rawCfg *config.RawConfig, overrideJson, metaJson, controllerAddr, secret string) {
+func applyOverrides(rawCfg *config.RawConfig, overrideJson, metaJson, controllerAddr, secret string, systemDNS []string) {
 	if overrideJson != "" {
 		var ov overridePayload
 		if err := json.Unmarshal([]byte(overrideJson), &ov); err == nil {
@@ -363,65 +339,8 @@ func applyOverrides(rawCfg *config.RawConfig, overrideJson, metaJson, controller
 					}
 				}
 			}
-			if ov.DnsEnable == "true" {
-				rawCfg.DNS.Enable = true
-			} else if ov.DnsEnable == "false" {
-				rawCfg.DNS.Enable = false
-			}
-			if ov.DnsPreferH3 == "true" {
-				rawCfg.DNS.PreferH3 = true
-			} else if ov.DnsPreferH3 == "false" {
-				rawCfg.DNS.PreferH3 = false
-			}
-			if strings.TrimSpace(ov.DnsListen) != "" {
-				rawCfg.DNS.Listen = strings.TrimSpace(ov.DnsListen)
-			}
-			if ov.DnsIpv6 == "true" {
-				rawCfg.DNS.IPv6 = true
-			} else if ov.DnsIpv6 == "false" {
-				rawCfg.DNS.IPv6 = false
-			}
-			if ov.DnsUseHosts == "true" {
-				rawCfg.DNS.UseHosts = true
-			} else if ov.DnsUseHosts == "false" {
-				rawCfg.DNS.UseHosts = false
-			}
-			if ov.DnsEnhancedMode != "" && ov.DnsEnhancedMode != "default" {
-				if dm, ok := Cst.DNSModeMapping[strings.ToLower(ov.DnsEnhancedMode)]; ok {
-					rawCfg.DNS.EnhancedMode = dm
-				}
-			}
-			if ns := splitCSV(ov.DnsNameserver); len(ns) > 0 {
-				rawCfg.DNS.NameServer = ns
-			}
-			if fb := splitCSV(ov.DnsFallback); len(fb) > 0 {
-				rawCfg.DNS.Fallback = fb
-			}
-			if dns := splitCSV(ov.DnsDefaultNameserver); len(dns) > 0 {
-				rawCfg.DNS.DefaultNameserver = dns
-			}
-			if ff := splitCSV(ov.FakeIpFilter); len(ff) > 0 {
-				rawCfg.DNS.FakeIPFilter = ff
-			}
-			if ov.FakeIpFilterMode != "" && ov.FakeIpFilterMode != "default" {
-				if fm, ok := Cst.FilterModeMapping[strings.ToLower(ov.FakeIpFilterMode)]; ok {
-					rawCfg.DNS.FakeIPFilterMode = fm
-				}
-			}
-			if ov.DnsFallbackGeoip == "true" {
-				rawCfg.DNS.FallbackFilter.GeoIP = true
-			} else if ov.DnsFallbackGeoip == "false" {
-				rawCfg.DNS.FallbackFilter.GeoIP = false
-			}
-			if strings.TrimSpace(ov.DnsFallbackGeoipCode) != "" {
-				rawCfg.DNS.FallbackFilter.GeoIPCode = strings.TrimSpace(ov.DnsFallbackGeoipCode)
-			}
-			if fd := splitCSV(ov.DnsFallbackDomain); len(fd) > 0 {
-				rawCfg.DNS.FallbackFilter.Domain = fd
-			}
-			if fi := splitCSV(ov.DnsFallbackIpcidr); len(fi) > 0 {
-				rawCfg.DNS.FallbackFilter.IPCIDR = fi
-			}
+
+			ov.applyDNS(&rawCfg.DNS, systemDNS)
 		}
 	}
 
@@ -589,7 +508,7 @@ func loadAndApplyConfig(p startParams) error {
 		return fmt.Errorf("yaml unmarshal failed: %w", err)
 	}
 
-	applyOverrides(rawCfg, p.OverrideJson, p.MetaJson, p.ControllerAddr, p.Secret)
+	applyOverrides(rawCfg, p.OverrideJson, p.MetaJson, p.ControllerAddr, p.Secret, p.SystemDNS)
 
 	mStr := strings.ToLower(strings.TrimSpace(p.Mode))
 	if m, ok := tunnel.ModeMapping[mStr]; ok {
@@ -601,7 +520,9 @@ func loadAndApplyConfig(p startParams) error {
 		return fmt.Errorf("config parse failed: %w", err)
 	}
 
+	autoNodeDNS(cfg.DNS, rawCfg.DNS)
 	executor.ApplyConfig(cfg, true)
+	restoreChoices(cfg.Proxies, p.ChoicesJson)
 	if m, ok := tunnel.ModeMapping[mStr]; ok {
 		tunnel.SetMode(m)
 	}
@@ -637,7 +558,7 @@ func stopAllInternal() {
 	runtime.GC()
 }
 
-const mihomoCoreVersion = "mihomo v1.19.35 (af0c8cd6)"
+const mihomoCoreVersion = "mihomo v1.19.36 (d3dadabf)"
 
 //export ClashInit
 func ClashInit(homeDir, versionName *C.char) C.int {
@@ -755,8 +676,58 @@ func ClashBackupCrypt(password, data *C.char, encrypt C.int) *C.char {
 	return C.CString(out)
 }
 
+//export ClashCancelPreview
+func ClashCancelPreview() { stopPreview() }
+
+//export ClashPreview
+func ClashPreview(input *C.char) *C.char {
+	previewMu.Lock()
+	defer previewMu.Unlock()
+	stateMu.Lock()
+	running := isRunning
+	stateMu.Unlock()
+	if running {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelMu.Lock()
+	cancelTest = cancel
+	cancelMu.Unlock()
+	defer cancel()
+	var p startParams
+	if json.Unmarshal([]byte(C.GoString(input)), &p) != nil {
+		return nil
+	}
+	buf, err := os.ReadFile(p.ConfigPath)
+	if err != nil {
+		return nil
+	}
+	if p.InspectDNS {
+		custom, err := profileHasDNS(buf)
+		if err != nil {
+			return nil
+		}
+		if custom {
+			return C.CString("custom")
+		}
+		return C.CString("none")
+	}
+	raw, err := config.UnmarshalRawConfig(buf)
+	if err != nil {
+		return nil
+	}
+	applyOverrides(raw, p.OverrideJson, p.MetaJson, "", "", p.SystemDNS)
+	out, err := runPreview(ctx, raw, p.ChoicesJson, p.TestUrl, p.Names)
+	if err != nil {
+		return nil
+	}
+	return C.CString(string(out))
+}
+
 //export ClashValidateConfig
 func ClashValidateConfig(homeDir, configPath *C.char, proxyCount, groupCount, ruleCount *C.int32_t) *C.char {
+	previewMu.Lock()
+	defer previewMu.Unlock()
 	home := C.GoString(homeDir)
 	if home != "" {
 		Cst.SetHomeDir(home)

@@ -193,6 +193,8 @@ struct SettingSwitchRow {
   @Prop icon: Resource | null = null;
   @Prop title: string = '';
   @Prop desc: string = '';
+  @Prop helpText: string = '';
+  @State private showHelp: boolean = false;
   @Prop isOn: boolean = false;
   @Prop isEnabled: boolean = true;
   @Prop fontScale: number = 1.0;
@@ -207,10 +209,24 @@ struct SettingSwitchRow {
         Image(this.icon).width(32).height(32)
       }
       Column({ space: 3 }) {
-        Text(this.title)
-          .fontSize(Math.round(16 * this.fontScale))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.isEnabled ? this.palette.textPrimary : this.palette.textMuted)
+        Row({ space: 4 }) {
+          Text(this.title)
+            .fontSize(Math.round(16 * this.fontScale))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isEnabled ? this.palette.textPrimary : this.palette.textMuted)
+            .flexShrink(1)
+          if (this.helpText.length > 0) {
+            Text('ⓘ').fontSize(19).fontColor(this.palette.textSecondary)
+              .width(32).height(32).textAlign(TextAlign.Center)
+              .accessibilityText(this.helpText)
+              .onClick(() => { this.showHelp = !this.showHelp; })
+              .bindPopup(this.showHelp, {
+                message: this.helpText,
+                placement: Placement.Top,
+                onStateChange: (state) => { this.showHelp = state.isVisible; }
+              })
+          }
+        }
         if (this.desc.length > 0) {
           Text(this.desc)
             .fontSize(Math.round(12 * this.fontScale))
@@ -243,6 +259,11 @@ struct SettingSwitchRow {
 
 @Component
 struct SettingValueRow {
+  @Prop helpText: string = '';
+  @Prop dropdown: boolean = false;
+  onMenu: (x: number, y: number) => void = () => {};
+  @Prop detail: string = '';
+  @State private showInfo: boolean = false;
   @Prop title: string = '';
   @Prop value: string = '';
   @Prop isEnabled: boolean = true;
@@ -281,11 +302,28 @@ struct SettingValueRow {
 
   build() {
     Row({ space: 12 }) {
-      Text(this.title)
-        .fontSize(Math.round(16 * this.fontScale))
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.isEnabled ? this.palette.textPrimary : this.palette.textMuted)
-        .layoutWeight(1)
+      Column({ space: 2 }) {
+        Row({ space: 4 }) {
+          Text(this.title)
+            .fontSize(Math.round(16 * this.fontScale))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isEnabled ? this.palette.textPrimary : this.palette.textMuted)
+            .flexShrink(1)
+          if (this.helpText.length > 0) {
+            Text('ⓘ').fontSize(19).fontColor(this.palette.textSecondary)
+              .width(32).height(32).textAlign(TextAlign.Center)
+              .accessibilityText(this.helpText)
+              .onClick(() => { this.showInfo = !this.showInfo; })
+              .bindPopup(this.showInfo, {
+                message: this.helpText, placement: Placement.Top,
+                onStateChange: (state) => { this.showInfo = state.isVisible; }
+              })
+          }
+        }
+        if (this.detail.length > 0) {
+          Text(this.detail).fontSize(12 * this.fontScale).fontColor(this.palette.textMuted)
+        }
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
 
       Text(this.value)
         .fontSize(Math.round(13.5 * this.fontScale))
@@ -295,7 +333,14 @@ struct SettingValueRow {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: '42%' })
 
-      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.palette.textMuted])
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(this.dropdown ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([this.palette.textMuted])
+      }
+      .width(16)
+      .height(20)
+      .flexShrink(0)
     }
     .width('100%')
     .constraintSize({ minHeight: 52 })
@@ -313,8 +358,24 @@ struct SettingValueRow {
     .onTouch((ev: TouchEvent) => {
       this.handleTouch(ev);
     })
-    .onClick(() => {
-      if (this.isEnabled) {
+    .onMouse((ev: MouseEvent) => {
+      if (this.dropdown && this.isEnabled && ev.button === MouseButton.Right && ev.action === MouseAction.Press) {
+        ev.stopPropagation();
+        this.onMenu(ev.windowX, ev.windowY);
+      }
+    })
+    .gesture(LongPressGesture({ duration: 480 }).onAction((ev: GestureEvent) => {
+      const finger = ev.fingerList[0];
+      if (this.dropdown && this.isEnabled && finger) {
+        this.onMenu(finger.globalX, finger.globalY);
+      }
+    }))
+    .onClick((event: ClickEvent) => {
+      if (this.isEnabled && !this.showInfo) {
+        if (this.dropdown) {
+          this.onMenu(event.windowX, event.windowY);
+          return;
+        }
         this.onTap();
       }
     })
@@ -329,8 +390,7 @@ export struct SettingsView {
 
   private syncDialog(): void {
     if (this.editDialogField.length > 0 ||
-      this.selectDialogField.length > 0 ||
-      this.showResetModal ||
+      this.showDnsConfirm || this.showResetModal ||
       this.showResetMetaModal ||
       this.showBgCrop ||
       this.showAddAppModal) {
@@ -348,18 +408,24 @@ export struct SettingsView {
     if (this.bgCropBusy) { return; }
     if (this.showAddAppModal) { this.closeAddAppModal(); }
     if (this.showBgCrop) { this.showBgCrop = false; this.bgCropUri = ''; }
+    this.cancelDnsConfirm();
     this.showResetModal = false;
     this.showResetMetaModal = false;
     this.editDialogField = '';
-    this.selectDialogField = '';
     this.clearHover();
   }
 
   @Consume sharedMenu: MenuAnchor;
   @Link subPage: string;
 
-  @Prop isBusy: boolean = false;
-  @Prop isRunning: boolean = false;
+  @Prop @Watch('checkUnifiedDelay') isBusy: boolean = false;
+  @Prop @Watch('checkUnifiedDelay') isRunning: boolean = false;
+  @Prop dnsProfileName: string = '';
+  @Prop dnsProfilePath: string = '';
+  @State private pendingDnsPath: string = '';
+  @State @Watch('syncDialog') private showDnsConfirm: boolean = false;
+  @State private liveDelay: string = '';
+  private delayCheckId: number = 0;
   @Prop coreVersion: string = MIHOMO_CORE_VERSION;
   @Prop isCheckingUpdate: boolean = false;
   @Prop latestVersionFound: string = '';
@@ -420,10 +486,8 @@ export struct SettingsView {
   @State private editDialogTitle: string = '';
   @State private editDialogValue: string = '';
   @State private editDialogNumeric: boolean = false;
-  @State @Watch('syncDialog') private selectDialogField: string = '';
-  @State private selectDialogTitle: string = '';
-  @State private selectDialogCurrent: string = '';
-  @State private selectDialogOptions: Array<[string, string]> = [];
+  @State private optionCurrent: string = '';
+  @State private optionValues: string[] = [];
   @State private pressedKey: string = '';
   @State private hoveredKey: string = '';
 
@@ -496,11 +560,22 @@ export struct SettingsView {
   private sharedCheckTimer: number = -1;
   private checkingShare: boolean = false;
 
+  private checkUnifiedDelay(): void {
+    const id = ++this.delayCheckId;
+    this.liveDelay = '';
+    if (!this.isRunning || this.isBusy) { return; }
+    clashApiService.fetchUnifiedDelay().then((value: string) => {
+      if (id === this.delayCheckId) { this.liveDelay = value; }
+    }).catch(() => {});
+  }
+
   aboutToAppear(): void {
+    this.checkUnifiedDelay();
     this.appCatalog = detectInstalledApps();
   }
 
   aboutToDisappear(): void {
+    this.delayCheckId++;
     if (this.dialogOwner === 'settings') { this.dialogOwner = ''; }
     this.stopSharingInfo();
   }
@@ -1133,6 +1208,7 @@ export struct SettingsView {
     if (this.subPage === 'override') { return this.strings.settingsOverride; }
     if (this.subPage === 'meta') { return this.strings.settingsMeta; }
     if (this.subPage === 'geo') { return this.strings.settingsGeo; }
+    if (this.subPage === 'notice') { return this.strings.extra['backgroundNotice']; }
     if (this.subPage === 'help') { return this.strings.settingsHelp; }
     return this.strings.settingsTitle;
   }
@@ -1230,19 +1306,10 @@ export struct SettingsView {
     return best;
   }
 
-  private openTriStatePicker(field: string, title: string, current: string): void {
-    this.selectDialogField = field;
-    this.selectDialogTitle = title;
-    this.selectDialogCurrent = current;
-    this.selectDialogOptions = [
-      ['default', this.strings.dontModify],
-      ['true', this.strings.enabled],
-      ['false', this.strings.disabled]
-    ];
-  }
-
   private optionLabel(value: string): string {
     switch (value) {
+      case 'true': return this.strings.enabled;
+      case 'false': return this.strings.disabled;
       case 'default': return this.strings.dontModify;
       case 'off': return this.strings.disabled;
       case 'info': return this.strings.extra['optInfo'];
@@ -1261,11 +1328,30 @@ export struct SettingsView {
     }
   }
 
-  private openEnumPicker(field: string, title: string, current: string, values: string[]): void {
-    this.selectDialogField = field;
-    this.selectDialogTitle = title;
-    this.selectDialogCurrent = current;
-    this.selectDialogOptions = values.map((value: string): [string, string] => [value, this.optionLabel(value)]);
+  private openOptionMenu(x: number, y: number, field: string, current: string,
+    values: string[] = ['default', 'true', 'false']): void {
+    this.clearHover();
+    this.optionCurrent = current;
+    this.optionValues = values;
+    this.sharedMenu = MenuAnchor.at('option:' + field, x, y);
+  }
+
+  @Builder
+  buildOptionMenu() {
+    ForEach(this.optionValues, (value: string) => {
+      MenuItem({ content: this.optionLabel(value) })
+        .selected(this.optionCurrent === value)
+        .selectIcon(true)
+        .contentFontColor(this.optionCurrent === value ? this.palette.accent : this.palette.textPrimary)
+        .onClick(() => {
+          const key = this.sharedMenu.key;
+          this.sharedMenu = new MenuAnchor();
+          this.clearHover();
+          if (key.startsWith('option:') && value !== this.optionCurrent) {
+            this.commitOptionSelection(key.substring(7), value);
+          }
+        })
+    }, (value: string) => value)
   }
 
   private notifyRestartIfNeeded(): void {
@@ -1274,9 +1360,7 @@ export struct SettingsView {
     }
   }
 
-  private commitOptionSelection(val: string): void {
-    const f = this.selectDialogField;
-    this.selectDialogField = '';
+  private commitOptionSelection(f: string, val: string): void {
 
     if (
       f === 'ov_ipv6' || f === 'ov_logLevel' ||
@@ -1334,6 +1418,13 @@ export struct SettingsView {
     const f = this.editDialogField;
     const raw = this.editDialogValue.trim();
     this.editDialogField = '';
+
+    if (f === 'dnsProxyNameserver') {
+      const next = this.overrideSettings.clone();
+      next.dnsProxyNameserver = raw.replace(/，/g, ',');
+      this.onUpdateOverride(next);
+      return;
+    }
 
     if (
       f === 'httpPort' || f === 'socksPort' || f === 'mixedPort' ||
@@ -1503,9 +1594,97 @@ export struct SettingsView {
     }, (m: string) => m)
   }
 
+  private cancelDnsConfirm(): void {
+    this.pendingDnsPath = '';
+    this.showDnsConfirm = false;
+  }
+
+  private applyPresetDns(enabled: boolean): void {
+    const next = this.overrideSettings.clone();
+    next.oneClickDns = enabled;
+    this.onUpdateOverride(next);
+  }
+
+  private async requestPresetDns(enabled: boolean): Promise<void> {
+    if (this.isBusy || !this.dnsProfilePath || this.pendingDnsPath) { return; }
+    if (!enabled) { this.applyPresetDns(false); return; }
+    const path = this.dnsProfilePath;
+    this.pendingDnsPath = path;
+    try {
+      const result = await clashNative.previewAsync(JSON.stringify({ configPath: path, inspectDNS: true }));
+      if (this.pendingDnsPath !== path) { return; }
+      if (this.isBusy || path !== this.dnsProfilePath || this.subPage !== 'override') {
+        this.cancelDnsConfirm();
+        return;
+      }
+      if (result === 'custom') {
+        this.showDnsConfirm = true;
+      } else {
+        this.cancelDnsConfirm();
+        if (result === 'none') { this.applyPresetDns(true); }
+      }
+    } catch (err) {
+      this.cancelDnsConfirm();
+      showToast(this.getUIContext(), this.strings.extra['applyError']);
+    }
+  }
+
+  @Builder
+  presetDnsSwitch() {
+    SettingSwitchRow({
+      title: this.strings.extra['oneClickDns'],
+      desc: this.dnsProfileName || this.strings.noActiveProfile,
+      helpText: this.strings.extra['oneClickDnsHint'],
+      isOn: this.overrideSettings.oneClickDns || this.pendingDnsPath.length > 0,
+      isEnabled: !this.isBusy && !this.pendingDnsPath && this.dnsProfilePath.length > 0,
+      fontScale: this.fontScale,
+      palette: this.palette,
+      onToggle: (v: boolean) => {
+        this.requestPresetDns(v);
+      }
+    })
+  }
+
   private settingsTransition(offset: number): TransitionEffect {
     return TransitionEffect.translate({ x: offset }).combine(TransitionEffect.opacity(0))
       .animation({ duration: 300, curve: settle() });
+  }
+
+  @Builder
+  buildNoticeSubPage() {
+    Column() {
+      SettingSwitchRow({
+        title: this.strings.showTrafficNotice,
+        desc: this.strings.showTrafficNoticeDesc,
+        isOn: this.prefs.showTrafficInNotice,
+        isEnabled: true,
+        fontScale: this.fontScale,
+        palette: this.palette,
+        onToggle: (v: boolean) => {
+          const next = this.prefs.clone();
+          next.showTrafficInNotice = v;
+          this.onUpdatePrefs(next);
+        }
+      })
+      Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+      SettingSwitchRow({
+        title: this.strings.extra['powerSaving'],
+        helpText: this.strings.extra['powerHint'],
+        isOn: this.prefs.powerSaving,
+        isEnabled: true,
+        fontScale: this.fontScale,
+        palette: this.palette,
+        onToggle: (v: boolean) => {
+          const next = this.prefs.clone();
+          next.powerSaving = v;
+          this.onUpdatePrefs(next);
+        }
+      })
+    }
+    .width('100%')
+    .borderRadius(18)
+    .attributeModifier(new GlassSurface(this.palette))
+    .clip(true)
   }
 
   @Builder
@@ -1519,20 +1698,9 @@ export struct SettingsView {
             this.openSub('app');
           })
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
-          SettingSwitchRow({
-            icon: $r('app.media.ic_settings_notice'),
-            title: this.strings.showTrafficNotice,
-            desc: this.strings.showTrafficNoticeDesc,
-            isOn: this.prefs.showTrafficInNotice,
-            isEnabled: true,
-            fontScale: this.fontScale,
-            palette: this.palette,
-            onToggle: (v: boolean) => {
-              const next = this.prefs.clone();
-              next.showTrafficInNotice = v;
-              this.onUpdatePrefs(next);
-            }
-          })
+          this.buildNavRow('nav_notice', $r('app.media.ic_settings_notice'), this.strings.extra['backgroundNotice'],
+            this.strings.extra['powerSaving'] + ' · ' + (this.prefs.powerSaving ? this.strings.enabled : this.strings.disabled),
+            () => { this.openSub('notice'); })
         }
         .width('100%')
         .borderRadius(24)
@@ -1590,11 +1758,14 @@ export struct SettingsView {
         Text(this.strings.extra['rules'])
           .fontSize(this.sz(12)).fontWeight(600).fontColor(this.palette.textSecondary).margin({ left: 12 })
         Column() {
-          this.buildNavRow('nav_override', $r('app.media.ic_settings_override'), this.strings.settingsOverride, `${this.strings.mixedPort} · ${this.formatPortLabel(this.overrideSettings.mixedPort)}`, () => {
+          this.buildNavRow('nav_override', $r('app.media.ic_settings_override'), this.strings.settingsOverride,
+            this.strings.extra['oneClickDns'] + ' · ' + (this.dnsProfileName ?
+              (this.overrideSettings.oneClickDns ? this.strings.enabled : this.strings.disabled) : this.strings.noActiveProfile), () => {
             this.openSub('override');
           })
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
-          this.buildNavRow('nav_meta', $r('app.media.ic_settings_meta'), this.strings.settingsMeta, [this.strings.snifferEnable, this.strings.tcpConcurrent, this.strings.unifiedDelay].join(' · '), () => {
+          this.buildNavRow('nav_meta', $r('app.media.ic_settings_meta'), this.strings.settingsMeta, this.strings.unifiedDelay + ' · ' +
+            this.getTriStateLabel(this.liveDelay || this.metaSettings.unifiedDelay), () => {
             this.openSub('meta');
           })
           Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
@@ -3029,6 +3200,14 @@ export struct SettingsView {
   @Builder
   buildOverrideSubPage() {
     Column({ space: 14 }) {
+      Column() {
+        this.presetDnsSwitch()
+      }
+      .width('100%')
+      .borderRadius(18)
+      .clip(true)
+      .attributeModifier(new GlassSurface(this.palette))
+
       Text(this.strings.overrideGeneralSection)
         .fontSize(this.sz(12.5))
         .fontColor(this.palette.textMuted)
@@ -3125,8 +3304,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('ov_ipv6', this.strings.ipv6Label, this.overrideSettings.ipv6);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_ipv6', this.overrideSettings.ipv6);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3147,8 +3327,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openEnumPicker('ov_logLevel', this.strings.logLevel, this.overrideSettings.logLevel, ['default', 'info', 'warning', 'error', 'debug', 'silent']);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_logLevel', this.overrideSettings.logLevel, ['default', 'info', 'warning', 'error', 'debug', 'silent']);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3176,13 +3357,27 @@ export struct SettingsView {
 
       Column() {
         SettingValueRow({
+          title: this.strings.extra['dnsProxyNameserver'],
+          value: this.overrideSettings.dnsProxyNameserver ||
+            (this.overrideSettings.oneClickDns ? this.strings.extra['nodeDnsAuto'] : this.strings.dontModify),
+          isEnabled: !this.isBusy,
+          fontScale: this.fontScale,
+          palette: this.palette,
+          onTap: () => {
+            this.openFieldEditor('dnsProxyNameserver', this.strings.extra['dnsProxyNameserver'],
+              this.overrideSettings.dnsProxyNameserver, false);
+          }
+        })
+        Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+        SettingValueRow({
           title: this.strings.dnsEnable,
           value: this.getTriStateLabel(this.overrideSettings.dnsEnable),
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('ov_dnsEnable', this.strings.dnsEnable, this.overrideSettings.dnsEnable);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_dnsEnable', this.overrideSettings.dnsEnable);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3192,8 +3387,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('ov_dnsPreferH3', this.strings.dnsPreferH3, this.overrideSettings.dnsPreferH3);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_dnsPreferH3', this.overrideSettings.dnsPreferH3);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3210,9 +3406,9 @@ export struct SettingsView {
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
         SettingSwitchRow({
           title: this.strings.appendSystemDns,
-          desc: '',
+          desc: this.strings.extra['systemDnsHint'],
           isOn: this.overrideSettings.appendSystemDns,
-          isEnabled: true,
+          isEnabled: !this.isBusy,
           fontScale: this.fontScale,
           palette: this.palette,
           onToggle: (v: boolean) => {
@@ -3228,8 +3424,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('ov_dnsIpv6', this.strings.dnsIpv6Label, this.overrideSettings.dnsIpv6);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_dnsIpv6', this.overrideSettings.dnsIpv6);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3239,8 +3436,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('ov_dnsUseHosts', this.strings.dnsUseHosts, this.overrideSettings.dnsUseHosts);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_dnsUseHosts', this.overrideSettings.dnsUseHosts);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3250,8 +3448,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openEnumPicker('ov_dnsEnhancedMode', this.strings.dnsEnhancedMode, this.overrideSettings.dnsEnhancedMode, ['default', 'fake-ip', 'redir-host', 'normal']);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_dnsEnhancedMode', this.overrideSettings.dnsEnhancedMode, ['default', 'fake-ip', 'redir-host', 'normal']);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3305,8 +3504,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openEnumPicker('ov_fakeIpFilterMode', this.strings.fakeIpFilterMode, this.overrideSettings.fakeIpFilterMode, ['default', 'blacklist', 'whitelist']);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_fakeIpFilterMode', this.overrideSettings.fakeIpFilterMode, ['default', 'blacklist', 'whitelist']);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3316,8 +3516,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('ov_dnsFallbackGeoip', this.strings.dnsFallbackGeoip, this.overrideSettings.dnsFallbackGeoip);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'ov_dnsFallbackGeoip', this.overrideSettings.dnsFallbackGeoip);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3400,12 +3601,14 @@ export struct SettingsView {
       Column() {
         SettingValueRow({
           title: this.strings.unifiedDelay,
+          helpText: this.strings.extra['unifiedDelayHint'],
           value: this.getTriStateLabel(this.metaSettings.unifiedDelay),
-          isEnabled: true,
+          isEnabled: !this.isBusy,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_unifiedDelay', this.strings.unifiedDelay, this.metaSettings.unifiedDelay);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_unifiedDelay', this.metaSettings.unifiedDelay);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3415,8 +3618,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_geodataMode', this.strings.geodataMode, this.metaSettings.geodataMode);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_geodataMode', this.metaSettings.geodataMode);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3426,8 +3630,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_tcpConcurrent', this.strings.tcpConcurrent, this.metaSettings.tcpConcurrent);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_tcpConcurrent', this.metaSettings.tcpConcurrent);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3437,8 +3642,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openEnumPicker('meta_findProcessMode', this.strings.findProcessMode, this.metaSettings.findProcessMode, ['default', 'off', 'strict', 'always']);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_findProcessMode', this.metaSettings.findProcessMode, ['default', 'off', 'strict', 'always']);
           }
         })
       }
@@ -3460,8 +3666,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_snifferEnable', this.strings.snifferEnable, this.metaSettings.snifferEnable);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_snifferEnable', this.metaSettings.snifferEnable);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3482,8 +3689,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_snifferHttpOverrideDest', this.strings.snifferHttpOverrideDest, this.metaSettings.snifferHttpOverrideDest);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_snifferHttpOverrideDest', this.metaSettings.snifferHttpOverrideDest);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3504,8 +3712,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_snifferTlsOverrideDest', this.strings.snifferTlsOverrideDest, this.metaSettings.snifferTlsOverrideDest);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_snifferTlsOverrideDest', this.metaSettings.snifferTlsOverrideDest);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3526,8 +3735,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_snifferQuicOverrideDest', this.strings.snifferQuicOverrideDest, this.metaSettings.snifferQuicOverrideDest);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_snifferQuicOverrideDest', this.metaSettings.snifferQuicOverrideDest);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3537,8 +3747,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_snifferForceDnsMapping', this.strings.forceDnsMapping, this.metaSettings.snifferForceDnsMapping);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_snifferForceDnsMapping', this.metaSettings.snifferForceDnsMapping);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3548,8 +3759,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_snifferParsePureIp', this.strings.parsePureIp, this.metaSettings.snifferParsePureIp);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_snifferParsePureIp', this.metaSettings.snifferParsePureIp);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3559,8 +3771,9 @@ export struct SettingsView {
           isEnabled: true,
           fontScale: this.fontScale,
           palette: this.palette,
-          onTap: () => {
-            this.openTriStatePicker('meta_snifferOverrideDest', this.strings.overrideDest, this.metaSettings.snifferOverrideDest);
+          dropdown: true,
+          onMenu: (x: number, y: number) => {
+            this.openOptionMenu(x, y, 'meta_snifferOverrideDest', this.metaSettings.snifferOverrideDest);
           }
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -3868,7 +4081,7 @@ export struct SettingsView {
           openExternalUrl(CLASH_WIKI_URL, this.getUIContext());
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
-        this.buildNavRow('link_mihomo', '⚙', 'MetaCubeX / mihomo (v1.19.35 · GPL-3.0)', MIHOMO_GITHUB_URL, () => {
+        this.buildNavRow('link_mihomo', '⚙', 'MetaCubeX / mihomo (v1.19.36 · GPL-3.0)', MIHOMO_GITHUB_URL, () => {
           openExternalUrl(MIHOMO_GITHUB_URL, this.getUIContext());
         })
         Divider().color(this.palette.divider).strokeWidth(0.5).margin({ left: 58, right: 14 })
@@ -4001,6 +4214,40 @@ export struct SettingsView {
   }
 
   @Builder
+  buildDnsConfirm() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor(Color.Transparent)
+        .onClick(() => { this.cancelDnsConfirm(); })
+      Column({ space: 16 }) {
+        Text(this.strings.extra['dnsConfirmTitle'])
+          .fontSize(this.sz(19)).fontWeight(FontWeight.Bold).fontColor(this.palette.textPrimary)
+        Scroll() {
+          Text(this.strings.extra['dnsConfirmBody'])
+            .fontSize(this.sz(14)).fontColor(this.palette.textSecondary).lineHeight(this.sz(22))
+        }.width('100%').flexShrink(1)
+        Row({ space: 12 }) {
+          Button(this.strings.extra['dnsKeepOff']).layoutWeight(1).height(48)
+            .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(14) })
+            .fontColor(this.palette.accent).backgroundColor(this.palette.bgInput).borderRadius(22)
+            .onClick(() => { this.cancelDnsConfirm(); })
+          Button(this.strings.extra['dnsEnableAnyway']).layoutWeight(1).height(48)
+            .labelStyle({ maxLines: 2, minFontSize: 10, maxFontSize: this.sz(14) })
+            .fontColor(Color.White).backgroundColor(this.palette.accent).borderRadius(22)
+            .onClick(() => {
+              const path = this.pendingDnsPath;
+              this.cancelDnsConfirm();
+              if (path && path === this.dnsProfilePath && !this.isBusy) { this.applyPresetDns(true); }
+            })
+        }.width('100%')
+      }
+      .width('86%').constraintSize({ maxWidth: 400, maxHeight: '88%' })
+      .padding({ top: 24, left: 22, right: 22, bottom: 18 })
+      .attributeModifier(new GlassSurface(this.palette, 'dialog'))
+      .transition(layerTransition())
+    }.width('100%').height('100%')
+  }
+
+  @Builder
   buildResetConfirmModal() {
     Stack({ alignContent: Alignment.Center }) {
       Column()
@@ -4073,97 +4320,6 @@ export struct SettingsView {
       }
       .width('86%')
       .constraintSize({ maxWidth: 360, maxHeight: '88%' })
-      .padding({ top: 24, left: 20, right: 20, bottom: 18 })
-      .attributeModifier(new GlassSurface(this.palette, 'dialog'))
-      .transition(layerTransition())
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
-  buildOptionPickerModal() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(Color.Transparent)
-        .onClick(() => {
-          this.selectDialogField = '';
-          this.clearHover();
-        })
-
-      Column() {
-        Scroll() {
-          Column({ space: 4 }) {
-            Text(this.selectDialogTitle)
-              .fontSize(this.sz(19))
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.palette.textPrimary)
-              .width('100%').textAlign(TextAlign.Center)
-              .padding({ bottom: 4 })
-
-            ForEach(this.selectDialogOptions, (opt: [string, string]) => {
-              Row({ space: 10 }) {
-                Text(opt[1])
-                  .fontSize(this.sz(14.5))
-                  .fontWeight(this.selectDialogCurrent === opt[0] ? 600 : FontWeight.Normal)
-                  .fontColor(this.selectDialogCurrent === opt[0] ? this.palette.accent : this.palette.textPrimary)
-                  .layoutWeight(1)
-                if (this.selectDialogCurrent === opt[0]) {
-                  SymbolGlyph($r('sys.symbol.checkmark')).fontSize(14).fontColor([this.palette.accent])
-                }
-              }
-              .width('100%')
-              .constraintSize({ minHeight: 48 })
-              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-              .backgroundColor(
-                this.resolveBg(
-                  `opt_${opt[0]}`,
-                  this.selectDialogCurrent === opt[0] ? this.palette.bgChipActive : Color.Transparent,
-                  this.selectDialogCurrent === opt[0] ? this.palette.bgChipActiveHover : this.palette.bgHover,
-                  this.palette.bgPressed
-                )
-              )
-              .borderRadius(20).hoverEffect(HoverEffect.None)
-              .onHover((isHover: boolean) => {
-                this.handleHover(`opt_${opt[0]}`, isHover);
-              })
-              .onTouch((ev: TouchEvent) => {
-                this.handleTouch(`opt_${opt[0]}`, ev);
-              })
-              .onClick(() => {
-                this.clearHover();
-                this.commitOptionSelection(opt[0]);
-              })
-            }, (opt: [string, string]) => `${opt[0]}_${opt[1]}`)
-
-            Button(this.strings.cancel)
-              .width('100%')
-              .height(44)
-              .margin({ top: 12 })
-              .fontColor(this.palette.textSecondary)
-              .backgroundColor(this.resolveBg('opt_cancel', this.palette.bgInput, this.palette.bgHover, this.palette.bgPressed))
-              .borderRadius(22).hoverEffect(HoverEffect.None)
-              .onHover((isHover: boolean) => {
-                this.handleHover('opt_cancel', isHover);
-              })
-              .onTouch((ev: TouchEvent) => {
-                this.handleTouch('opt_cancel', ev);
-              })
-              .onClick(() => {
-                this.selectDialogField = '';
-                this.clearHover();
-              })
-          }
-          .width('100%')
-        }
-        .width('100%')
-        .align(Alignment.Top)
-        .scrollBar(BarState.Auto)
-      }
-      .width('86%')
-      .constraintSize({ maxWidth: 380, maxHeight: '88%' })
       .padding({ top: 24, left: 20, right: 20, bottom: 18 })
       .attributeModifier(new GlassSurface(this.palette, 'dialog'))
       .transition(layerTransition())
@@ -4257,8 +4413,8 @@ export struct SettingsView {
   buildDialogs() {
     if (this.editDialogField.length > 0) {
       this.buildFieldEditorModal()
-    } else if (this.selectDialogField.length > 0) {
-      this.buildOptionPickerModal()
+    } else if (this.showDnsConfirm) {
+      this.buildDnsConfirm()
     } else if (this.showResetModal) {
       this.buildResetConfirmModal()
     } else if (this.showResetMetaModal) {
@@ -4341,6 +4497,8 @@ export struct SettingsView {
               this.buildGeoSubPage()
             } else if (this.subPage === 'help') {
               this.buildHelpSubPage()
+            } else if (this.subPage === 'notice') {
+              this.buildNoticeSubPage()
             }
           }
           .width('100%')
@@ -4357,6 +4515,11 @@ export struct SettingsView {
       .opacity(this.dialogOwner === 'settings' ? 0.64 : 1)
       .enabled(this.dialogOwner !== 'settings')
 
+      if (this.sharedMenu.key.startsWith('option:')) {
+        GlassMenu({ palette: this.palette, menuWidth: 196 }) {
+          this.buildOptionMenu()
+        }
+      }
       if (this.sharedMenu.key === 'theme') {
         GlassMenu({ palette: this.palette, menuWidth: 196 }) {
           this.buildThemeMenu()

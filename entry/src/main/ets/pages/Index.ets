@@ -103,6 +103,21 @@ struct DisclaimerDialog {
   }
 }
 
+interface PreviewRequest {
+  configPath: string;
+  overrideJson: string;
+  metaJson: string;
+  systemDns: string[];
+  choicesJson: string;
+  testUrl: string;
+  names: string[];
+}
+
+interface NodeChoice {
+  group: string;
+  node: string;
+}
+
 @Entry
 @Component
 struct Index {
@@ -172,6 +187,8 @@ struct Index {
   @State private upHistory: number[] = [];
   @State private historyTick: number = 0;
 
+  @State private loadingPreview: boolean = false;
+  private previewEpoch: number = 0;
   @State private groups: ProxyGroup[] = [];
   @State private nodeMap: Record<string, ProxyNode> = {};
   @State private activeGroupIndex: number = 0;
@@ -243,6 +260,7 @@ struct Index {
     this.overrideSettings = storageService.loadOverrideSettings();
     this.metaSettings = storageService.loadMetaSettings();
     this.profiles = storageService.loadProfiles();
+    this.syncPresetDns();
     this.geoStatuses = getGeoAssetStatuses(context);
 
     this.syncTheme();
@@ -265,6 +283,7 @@ struct Index {
       }
       await this.syncRuntimeState();
       this.isCoreReady = true;
+      if (this.activeTab === 'proxies' && !this.isRunning) { this.loadPreview(); }
       this.consumeControl();
       this.consumePendingDeepLink();
     });
@@ -278,6 +297,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.clearPreview();
     this.stopPolling();
     if (this.autoUpdateTimer >= 0) {
       clearTimeout(this.autoUpdateTimer);
@@ -336,6 +356,7 @@ struct Index {
       this.syncRuntimeState();
       this.startPolling();
     } else {
+      if (this.loadingPreview) { this.clearPreview(); }
       this.stopPolling();
     }
   }
@@ -600,7 +621,9 @@ struct Index {
       }
     }
 
+    const wasRunning = this.isRunning;
     this.isRunning = false;
+    if (wasRunning) { this.clearPreview(); }
     this.consecutiveStatsFails = 0;
     this.snapshot = this.createStoppedSnapshot();
     storageService.saveVpnState({
@@ -616,6 +639,7 @@ struct Index {
       desiredRunning: false
     });
     vpnBackgroundTask.clearNotifications().catch(() => {});
+    if (this.activeTab === 'proxies' && !this.groups.length) { this.loadPreview(); }
   }
 
   private async pollTick(): Promise<void> {
@@ -691,11 +715,71 @@ struct Index {
     if (section === 'connections') { this.refreshConnections(); }
   }
 
+  private clearPreview(): void {
+    this.previewEpoch++;
+    if (this.loadingPreview) { clashNative.cancelPreview(); }
+    this.loadingPreview = false;
+    if (!this.isRunning) {
+      this.groups = [];
+      this.nodeMap = {};
+      this.activeGroupIndex = 0;
+    }
+  }
+
+  private previewSystemDns(): string[] {
+    if (!this.overrideSettings.appendSystemDns) { return []; }
+    try {
+      const net = connection.getDefaultNetSync();
+      if (connection.getNetCapabilitiesSync(net).bearerTypes.indexOf(connection.NetBearType.BEARER_VPN) < 0) {
+        return (connection.getConnectionPropertiesSync(net).dnses ?? []).map((ip: connection.NetAddress) => ip.address);
+      }
+    } catch (err) {}
+    return [];
+  }
+
+  private async loadPreview(names: string[] = []): Promise<void> {
+    const profile = this.getActiveProfile();
+    if (!profile || !this.isCoreReady || this.isRunning || this.isBusy || this.loadingPreview) { return; }
+    const epoch = ++this.previewEpoch;
+    this.loadingPreview = true;
+    try {
+      if (names.length > 0) { clashNative.refreshPhysicalNetwork(); }
+      const req: PreviewRequest = {
+        configPath: profile.filePath, choicesJson: profile.choicesJson ?? '[]',
+        overrideJson: JSON.stringify(this.overrideSettings), metaJson: JSON.stringify(this.metaSettings),
+        systemDns: this.previewSystemDns(), testUrl: this.prefs.testUrl, names: names
+      };
+      const body = await clashNative.previewAsync(JSON.stringify(req));
+      if (epoch !== this.previewEpoch || this.isRunning || this.getActiveProfile()?.id !== profile.id) { return; }
+      const res = clashApiService.parseProxies(body, this.currentMode);
+      // A selection made while a batch was running takes priority over its snapshot.
+      if (req.choicesJson !== (this.getActiveProfile()?.choicesJson ?? '[]')) {
+        res.groups.forEach((g: ProxyGroup) => {
+          const previous = this.groups.find((entry: ProxyGroup) => entry.name === g.name);
+          if (previous && g.all.indexOf(previous.now) >= 0) { g.now = previous.now; }
+        });
+      }
+      const tested = new Set<string>(names);
+      Object.keys(res.nodeMap).forEach((key: string) => {
+        if (!tested.has(key) && this.nodeMap[key]) { res.nodeMap[key] = this.nodeMap[key]; }
+      });
+      this.groups = res.groups;
+      this.nodeMap = res.nodeMap;
+      if (this.activeGroupIndex >= res.groups.length) { this.activeGroupIndex = 0; }
+    } catch (err) {
+      if (epoch === this.previewEpoch) { showToast(this.getUIContext(), this.strings.extra['applyError']); }
+    } finally {
+      if (epoch === this.previewEpoch) { this.loadingPreview = false; }
+    }
+  }
+
   private async refreshProxiesAndProviders(): Promise<void> {
     if (!this.isRunning) {
       return;
     }
+    const id = this.getActiveProfile()?.id;
     const res = await clashApiService.fetchProxies(this.snapshot.mode);
+    if (!this.isRunning || id !== this.getActiveProfile()?.id) { return; }
     this.groups = res.groups;
     this.nodeMap = res.nodeMap;
     if (this.activeGroupIndex >= res.groups.length) {
@@ -990,6 +1074,7 @@ struct Index {
         showToast(this.getUIContext(), msg);
       } finally {
         this.isBusy = false;
+        if (!this.isRunning && this.activeTab === 'proxies') { this.loadPreview(); }
       }
       return;
     }
@@ -1019,6 +1104,7 @@ struct Index {
     this.vpnErrorReason = '';
     this.vpnErrorDetail = '';
     this.isBusy = true;
+    this.clearPreview();
     const otherVpnBeforeStart = await this.hasOtherActiveVpn();
     try {
       const check = await profileService.validateYamlFileAsync(activeProf.filePath);
@@ -1108,6 +1194,7 @@ struct Index {
       return false;
     } finally {
       this.isBusy = false;
+      if (!this.isRunning && this.activeTab === 'proxies') { this.loadPreview(); }
     }
   }
 
@@ -1154,24 +1241,65 @@ struct Index {
         showToast(this.getUIContext(), this.strings.modeSwitchFailedToast);
       }
     } else {
+      this.clearPreview();
       showToast(this.getUIContext(), `${this.strings.modePresetPrefix}${modeName}`);
     }
   }
 
   private async handleSelectProxy(groupName: string, proxyName: string): Promise<void> {
-    const ok = await clashApiService.selectProxy(groupName, proxyName);
-    if (ok) {
+    const profile = this.getActiveProfile();
+    const group = this.groups.find((entry: ProxyGroup) => entry.name === groupName);
+    if (!profile || !group || group.all.indexOf(proxyName) < 0 || this.isBusy) { return; }
+    if (this.isRunning && !(await clashApiService.selectProxy(groupName, proxyName))) { return; }
+    const active = this.getActiveProfile();
+    if (!active || profile.id !== active.id) { return; }
+    let choices: NodeChoice[] = [];
+    try {
+      const prior = JSON.parse(active.choicesJson ?? '[]') as NodeChoice[];
+      choices = prior.filter((item: NodeChoice) => item.group !== groupName);
+    } catch (err) {}
+    choices.push({ group: groupName, node: proxyName });
+    active.choicesJson = JSON.stringify(choices);
+    storageService.saveProfiles(this.profiles);
+    if (this.isRunning) {
       await this.refreshProxiesAndProviders();
+    } else {
+      group.now = proxyName;
+      this.groups = this.groups.slice();
     }
   }
 
   private async handleTestGroupDelay(groupName: string): Promise<void> {
-    if (!this.isRunning || this.testingGroupName.length > 0) {
+    if (this.isBusy || this.loadingPreview || this.testingGroupName.length > 0) {
       return;
     }
     this.testingGroupName = groupName;
     try {
-      await clashApiService.testGroupDelay(groupName, this.prefs.testUrl, 5000);
+      const group = this.groups.find((item: ProxyGroup) => item.name === groupName);
+      if (!this.isRunning) {
+        if (group) { await this.loadPreview(group.all); }
+        return;
+      }
+      // Limit simultaneous handshakes for selectors. Keep native group tests for
+      // URLTest/Fallback groups, which can use their own health-check URLs.
+      if (group && group.type === 'Selector' && group.all.length > 8) {
+        const profileId = this.getActiveProfile()?.id;
+        const url = this.prefs.testUrl;
+        const names = Array.from(new Set<string>(group.all));
+        let cursor = 0;
+        const worker = async (): Promise<void> => {
+          while (cursor < names.length && this.isRunning && !this.isBusy &&
+            this.getActiveProfile()?.id === profileId) {
+            const name = names[cursor++];
+            await clashApiService.testProxyDelay(name, url, 5000);
+          }
+        };
+        const workers: Promise<void>[] = [];
+        for (let i = 0; i < 8; i++) { workers.push(worker()); }
+        await Promise.all(workers);
+      } else {
+        await clashApiService.testGroupDelay(groupName, this.prefs.testUrl, 5000);
+      }
       await this.refreshProxiesAndProviders();
     } finally {
       this.testingGroupName = '';
@@ -1179,12 +1307,15 @@ struct Index {
   }
 
   private async handleTestSingleDelay(proxyName: string): Promise<void> {
-    if (!this.isRunning || this.testingNodeName.length > 0) {
+    if (this.isBusy || this.loadingPreview || this.testingNodeName.length > 0) {
       return;
     }
     this.testingNodeName = proxyName;
     try {
+      if (!this.isRunning) { await this.loadPreview([proxyName]); return; }
+      const id = this.getActiveProfile()?.id;
       const delay = await clashApiService.testProxyDelay(proxyName, this.prefs.testUrl, 5000);
+      if (!this.isRunning || id !== this.getActiveProfile()?.id) { return; }
       const existing = this.nodeMap[proxyName];
       const nextMap: Record<string, ProxyNode> = {};
       const keys = Object.keys(this.nodeMap);
@@ -1194,7 +1325,7 @@ struct Index {
       nextMap[proxyName] = {
         name: proxyName,
         type: existing !== undefined ? existing.type : 'Proxy',
-        delay: delay,
+        delay: delay > 0 ? delay : -1,
         alive: delay > 0,
         udp: existing !== undefined ? existing.udp : false
       };
@@ -1206,7 +1337,17 @@ struct Index {
 
   private async handleTestAllLatency(): Promise<void> {
     if (!this.isRunning) {
-      showToast(this.getUIContext(), this.strings.startVpnToManageProxies);
+      if (!this.getActiveProfile()) { showToast(this.getUIContext(), this.strings.pleaseSelectProfile); return; }
+      if (this.loadingPreview || this.isBusy) { return; }
+      if (!this.groups.length) { await this.loadPreview(); }
+      const primary = this.getPrimaryGroup();
+      if (!primary || this.isRunning) { return; }
+      this.testingGroupName = primary.name;
+      try {
+        const names = new Set<string>();
+        this.groups.forEach((g: ProxyGroup) => g.all.forEach((n: string) => { names.add(n); }));
+        await this.loadPreview(Array.from(names));
+      } finally { this.testingGroupName = ''; }
       return;
     }
     const grp = this.getPrimaryGroup();
@@ -1251,7 +1392,11 @@ struct Index {
 
   private async applyLive(id: string, action: string = 'refresh'): Promise<boolean> {
     if (this.isBusy) { return false; }
-    if (!this.isRunning) { return true; }
+    if (!this.isRunning) {
+      this.clearPreview();
+      if (this.activeTab === 'proxies' && action !== 'switch') { this.loadPreview(); }
+      return true;
+    }
     this.isBusy = true;
     const profile = this.profiles.find((item: ProfileItem) => item.id === id);
     this.applyingTarget = profile?.name || '';
@@ -1288,13 +1433,47 @@ struct Index {
     return false;
   }
 
+  private syncPresetDns(): void {
+    const settings = this.overrideSettings.clone();
+    settings.oneClickDns = this.getActiveProfile()?.presetDns === true;
+    this.overrideSettings = settings;
+  }
+
+  private setPresetDns(id: string, enabled: boolean): void {
+    const profile = this.profiles.find((item: ProfileItem) => item.id === id);
+    if (!profile) { return; }
+    profile.presetDns = enabled;
+    storageService.saveProfiles(this.profiles);
+  }
+
+  private async saveMeta(next: MetaFeatureSettings): Promise<void> {
+    if (this.isBusy) { return; }
+    const prev = this.metaSettings;
+    const active = this.getActiveProfile();
+    this.metaSettings = next;
+    storageService.saveMetaSettings(next);
+    if (active && prev.unifiedDelay !== next.unifiedDelay && !(await this.applyLive(active.id, 'delay'))) {
+      this.metaSettings = prev;
+      storageService.saveMetaSettings(prev);
+    }
+  }
+
   private async saveOverride(next: OverrideSettings): Promise<void> {
     const prev = this.overrideSettings;
     const active = this.getActiveProfile();
     if (this.isBusy) { return; }
+    const presetChanged = prev.oneClickDns !== next.oneClickDns;
+    if (presetChanged && !active) { return; }
+    if (active && (presetChanged || active.presetDns)) {
+      this.setPresetDns(active.id, next.oneClickDns);
+    }
     this.overrideSettings = next;
     storageService.saveOverrideSettings(next);
-    if (prev.allowLan !== next.allowLan && active && !(await this.applyLive(active.id, 'lan'))) {
+    const dnsChanged = prev.oneClickDns !== next.oneClickDns || prev.appendSystemDns !== next.appendSystemDns ||
+      prev.dnsProxyNameserver !== next.dnsProxyNameserver;
+    if ((prev.allowLan !== next.allowLan || dnsChanged) && active &&
+      !(await this.applyLive(active.id, dnsChanged ? 'dns' : 'lan'))) {
+      if (presetChanged) { this.setPresetDns(active.id, prev.oneClickDns); }
       this.overrideSettings = prev;
       storageService.saveOverrideSettings(prev);
     }
@@ -1322,11 +1501,14 @@ struct Index {
         download: p.download,
         total: p.total,
         expire: p.expire,
+        choicesJson: p.choicesJson,
+        presetDns: p.presetDns,
         active: p.id === id
       });
     }
     this.profiles = next;
     storageService.saveProfiles(next);
+    this.syncPresetDns();
     showToast(this.getUIContext(), this.strings.profileActivated);
   }
 
@@ -1347,7 +1529,11 @@ struct Index {
       if (res.ok && res.profile !== null) {
         const next: ProfileItem[] = [];
         for (let i = 0; i < this.profiles.length; i++) {
-          if (this.profiles[i].id === id) { res.profile.active = this.profiles[i].active; }
+          if (this.profiles[i].id === id) {
+            res.profile.active = this.profiles[i].active;
+            res.profile.choicesJson = this.profiles[i].choicesJson;
+            res.profile.presetDns = this.profiles[i].presetDns;
+          }
           next.push(this.profiles[i].id === id ? res.profile : this.profiles[i]);
         }
         this.profiles = next;
@@ -1442,6 +1628,8 @@ struct Index {
           download: p.download,
           total: p.total,
           expire: p.expire,
+          choicesJson: p.choicesJson,
+          presetDns: p.presetDns,
           active: p.active
         });
       } else {
@@ -1505,11 +1693,13 @@ struct Index {
         next.push(p);
       }
     }
+    if (removedActive) { this.clearPreview(); }
     if (removedActive && next.length > 0) {
       next[0].active = true;
     }
     this.profiles = next;
     storageService.saveProfiles(next);
+    this.syncPresetDns();
     showToast(this.getUIContext(), this.strings.profileDeletedToast);
   }
 
@@ -1691,6 +1881,7 @@ struct Index {
     this.closeMenu();
     this.pageDirection = this.tabs.indexOf(this.activeTab) > this.tabs.indexOf(this.previousTab) ? 1 : -1;
     this.previousTab = this.activeTab;
+    if (this.activeTab === 'proxies' && !this.isRunning) { this.loadPreview(); }
   }
 
   private tabTransitionEffect(): TransitionEffect {
@@ -2249,6 +2440,8 @@ struct Index {
         .transition(this.tabTransitionEffect())
       } else if ((fixedTab ?? this.activeTab) === 'proxies') {
         ProxiesView({
+          previewHint: this.loadingPreview ? this.strings.loadingGroupsHint :
+            (this.getActiveProfile() ? this.strings.noProxyGroupsHint : this.strings.pleaseSelectProfile),
           isRunning: this.isRunning,
           mode: this.currentMode,
           groups: this.groups,
@@ -2407,6 +2600,8 @@ struct Index {
           latestVersionFound: this.latestVersionFound,
           prefs: this.prefs,
           netSettings: this.netSettings,
+          dnsProfilePath: this.getActiveProfile()?.filePath ?? '',
+          dnsProfileName: this.getActiveProfile()?.name ?? '',
           overrideSettings: this.overrideSettings,
           metaSettings: this.metaSettings,
           geoStatuses: this.geoStatuses,
@@ -2444,13 +2639,10 @@ struct Index {
             this.saveOverride(reset);
           },
           onUpdateMeta: (next: MetaFeatureSettings) => {
-            this.metaSettings = next;
-            storageService.saveMetaSettings(next);
+            this.saveMeta(next);
           },
           onResetMeta: () => {
-            const reset = new MetaFeatureSettings();
-            this.metaSettings = reset;
-            storageService.saveMetaSettings(reset);
+            this.saveMeta(new MetaFeatureSettings());
           },
           onImportGeoFile: (fileName: string) => {
             importCustomGeoFile(this.getHostContext(), fileName).then((ok: boolean) => {
@@ -2471,7 +2663,9 @@ struct Index {
             this.netSettings = storageService.loadNetworkSettings();
             this.overrideSettings = storageService.loadOverrideSettings();
             this.metaSettings = storageService.loadMetaSettings();
+            this.clearPreview();
             this.profiles = storageService.loadProfiles();
+            this.syncPresetDns();
             this.logsPaused = this.prefs.logsPaused;
             this.currentMode = this.prefs.selectedMode;
             this.syncTheme();

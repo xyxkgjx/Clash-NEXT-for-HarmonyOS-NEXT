@@ -227,7 +227,8 @@ export struct DashboardView {
   }
 
   private getDelayColor(delay: number): string {
-    if (delay <= 0) {
+    if (delay < 0) { return this.palette.danger; }
+    if (delay === 0) {
       return this.palette.textMuted;
     }
     if (delay < 150) {
@@ -240,7 +241,8 @@ export struct DashboardView {
   }
 
   private getDelaySoftBg(delay: number): string {
-    if (delay <= 0) {
+    if (delay < 0) { return this.palette.bgDangerSoft; }
+    if (delay === 0) {
       return this.palette.bgChip;
     }
     if (delay < 150) {
@@ -553,7 +555,7 @@ export struct DashboardView {
             .backgroundColor(this.palette.bgSuccessSoft)
         }
         .width('100%')
-      } else if (this.isRunning && this.primaryGroup !== null) {
+      } else if (this.primaryGroup !== null) {
         Row({ space: 10 }) {
           Column({ space: 4 }) {
             Row({ space: 6 }) {
@@ -586,7 +588,7 @@ export struct DashboardView {
             .borderRadius(10)
             .backgroundColor(this.palette.bgChipActive)
           } else {
-            Text(this.primaryNodeDelay > 0 ? `${this.primaryNodeDelay} ms` : '--')
+            Text(this.primaryNodeDelay > 0 ? `${this.primaryNodeDelay} ms` : (this.primaryNodeDelay < 0 ? 'Timeout' : '--'))
               .fontSize(this.sz(12.5))
               .fontWeight(600)
               .fontColor(this.getDelayColor(this.primaryNodeDelay))
@@ -609,7 +611,7 @@ export struct DashboardView {
             .padding({ left: 8, right: 8, top: 4, bottom: 4 })
             .borderRadius(8)
             .backgroundColor(this.palette.bgChipActive)
-          Text(this.strings.startVpnToManageProxies)
+          Text(this.activeProfile ? this.strings.extra['previewHint'] : this.strings.pleaseSelectProfile)
             .fontSize(this.sz(13))
             .fontColor(this.palette.textMuted)
             .layoutWeight(1)

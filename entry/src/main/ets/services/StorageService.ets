@@ -55,6 +55,7 @@ interface SerializedPreferences {
   fontScale?: number;
   autoRestart?: boolean;
   showTrafficInNotice?: boolean;
+  powerSaving?: boolean;
   proxyColumns?: number;
   proxySort?: string;
   testUrl?: string;
@@ -99,6 +100,8 @@ interface SerializedOverride {
   dnsIpv6?: string;
   dnsUseHosts?: string;
   dnsEnhancedMode?: string;
+  oneClickDns?: boolean;
+  dnsProxyNameserver?: string;
   appendSystemDns?: boolean;
   dnsNameserver?: string;
   dnsFallback?: string;
@@ -112,6 +115,7 @@ interface SerializedOverride {
 }
 
 interface SerializedMeta {
+  delayDefaultsV3?: boolean;
   unifiedDelay?: string;
   geodataMode?: string;
   tcpConcurrent?: string;
@@ -147,6 +151,8 @@ interface SerializedProfile {
   download?: number;
   total?: number;
   expire?: number;
+  choicesJson?: string;
+  presetDns?: boolean;
   active?: boolean;
 }
 
@@ -348,6 +354,7 @@ export class StorageService {
       if (p.autoRestart !== undefined) {
         out.autoRestart = p.autoRestart === true;
       }
+      out.powerSaving = p.powerSaving !== false;
       if (p.showTrafficInNotice !== undefined) {
         out.showTrafficInNotice = p.showTrafficInNotice === true;
       }
@@ -399,6 +406,7 @@ export class StorageService {
       languageMode: pref.languageMode,
       fontScale: pref.fontScale,
       autoRestart: pref.autoRestart,
+      powerSaving: pref.powerSaving,
       showTrafficInNotice: pref.showTrafficInNotice,
       proxyColumns: pref.proxyColumns,
       proxySort: pref.proxySort,
@@ -537,7 +545,10 @@ export class StorageService {
       if (p.dnsIpv6 !== undefined) { out.dnsIpv6 = p.dnsIpv6; }
       if (p.dnsUseHosts !== undefined) { out.dnsUseHosts = p.dnsUseHosts; }
       if (p.dnsEnhancedMode !== undefined) { out.dnsEnhancedMode = p.dnsEnhancedMode; }
-      if (p.appendSystemDns !== undefined) { out.appendSystemDns = p.appendSystemDns === true; }
+      // Older versions saved an inert, default-on flag. Require opt-in before sending queries to LAN DNS.
+      out.appendSystemDns = p.oneClickDns !== undefined && p.appendSystemDns === true;
+      out.oneClickDns = p.oneClickDns === true;
+      if (typeof p.dnsProxyNameserver === 'string') { out.dnsProxyNameserver = p.dnsProxyNameserver; }
       if (p.dnsNameserver !== undefined) { out.dnsNameserver = p.dnsNameserver; }
       if (p.dnsFallback !== undefined) { out.dnsFallback = p.dnsFallback; }
       if (p.dnsDefaultNameserver !== undefined) { out.dnsDefaultNameserver = p.dnsDefaultNameserver; }
@@ -573,6 +584,8 @@ export class StorageService {
       dnsIpv6: ov.dnsIpv6,
       dnsUseHosts: ov.dnsUseHosts,
       dnsEnhancedMode: ov.dnsEnhancedMode,
+      oneClickDns: false, // Legacy flag. The active preset now belongs to the profile.
+      dnsProxyNameserver: ov.dnsProxyNameserver,
       appendSystemDns: ov.appendSystemDns,
       dnsNameserver: ov.dnsNameserver,
       dnsFallback: ov.dnsFallback,
@@ -595,7 +608,12 @@ export class StorageService {
     }
     try {
       const p = JSON.parse(raw) as SerializedMeta;
-      if (p.unifiedDelay !== undefined) { out.unifiedDelay = p.unifiedDelay; }
+      // Older installed settings and backups may have explicitly disabled unified delay.
+      // Only choices made since this migration override the new enabled default.
+      if (p.delayDefaultsV3 === true &&
+        (p.unifiedDelay === 'true' || p.unifiedDelay === 'false' || p.unifiedDelay === 'default')) {
+        out.unifiedDelay = p.unifiedDelay;
+      }
       if (p.geodataMode !== undefined) { out.geodataMode = p.geodataMode; }
       if (p.tcpConcurrent !== undefined) { out.tcpConcurrent = p.tcpConcurrent; }
       if (p.findProcessMode !== undefined) { out.findProcessMode = p.findProcessMode; }
@@ -624,6 +642,7 @@ export class StorageService {
 
   saveMetaSettings(meta: MetaFeatureSettings): void {
     const data: SerializedMeta = {
+      delayDefaultsV3: true,
       unifiedDelay: meta.unifiedDelay,
       geodataMode: meta.geodataMode,
       tcpConcurrent: meta.tcpConcurrent,
@@ -677,6 +696,10 @@ export class StorageService {
           download: it.download ?? 0,
           total: it.total ?? 0,
           expire: it.expire ?? 0,
+          choicesJson: typeof it.choicesJson === 'string' ? it.choicesJson : '[]',
+          // Migrate a legacy global preset only to the previously active profile.
+          presetDns: typeof it.presetDns === 'boolean' ? it.presetDns :
+            (it.active === true && this.loadOverrideSettings().oneClickDns),
           active: it.active === true
         });
       }

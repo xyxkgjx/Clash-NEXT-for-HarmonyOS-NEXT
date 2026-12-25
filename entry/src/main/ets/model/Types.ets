@@ -22,8 +22,8 @@ export type ProxySortMode = 'default' | 'title' | 'delay';
 export type LogLevelFilter = 'all' | 'info' | 'warning' | 'error' | 'debug';
 
 export const APP_BUNDLE_NAME: string = 'com.hmcm.clashmeta';
-export const APP_VERSION_NAME: string = '1.1.1';
-export const MIHOMO_CORE_VERSION: string = 'mihomo v1.19.35 (af0c8cd6)';
+export const APP_VERSION_NAME: string = '1.1.2-beta.1';
+export const MIHOMO_CORE_VERSION: string = 'mihomo v1.19.36 (d3dadabf)';
 export const DEFAULT_TRANSPARENCY: number = 40;
 export const DEFAULT_BACKGROUND_LIGHT_COLOR: string = '#E7EBF2';
 export const DEFAULT_BACKGROUND_DARK_COLOR: string = '#080C13';
@@ -271,13 +271,15 @@ export interface ProfileItem {
   download: number;
   total: number;
   expire: number;
+  choicesJson?: string;
+  presetDns: boolean;
   active: boolean;
 }
 
 export interface ProxyNode {
   name: string;
   type: string;
-  delay: number;
+  delay: number; // Positive milliseconds, zero untested, -1 failed test.
   alive: boolean;
   udp: boolean;
 }
@@ -373,6 +375,7 @@ export class AppPreferences {
   fontScale: number = 1.0;
   autoRestart: boolean = false;
   showTrafficInNotice: boolean = true;
+  powerSaving: boolean = true;
   proxyColumns: number = 0; // 0 = Auto Clash Verge adaptive grid
   proxySort: ProxySortMode = 'default';
   testUrl: string = DEFAULT_TEST_URL;
@@ -399,6 +402,7 @@ export class AppPreferences {
     c.fontScale = this.fontScale;
     c.autoRestart = this.autoRestart;
     c.showTrafficInNotice = this.showTrafficInNotice;
+    c.powerSaving = this.powerSaving;
     c.proxyColumns = this.proxyColumns;
     c.proxySort = this.proxySort;
     c.testUrl = this.testUrl;
@@ -464,7 +468,9 @@ export class OverrideSettings {
   dnsIpv6: string = 'default';
   dnsUseHosts: string = 'default';
   dnsEnhancedMode: string = 'default'; // 'default' | 'fake-ip' | 'redir-host'
-  appendSystemDns: boolean = true;
+  oneClickDns: boolean = false;
+  dnsProxyNameserver: string = '';
+  appendSystemDns: boolean = false;
   dnsNameserver: string = '';
   dnsFallback: string = '';
   dnsDefaultNameserver: string = '';
@@ -495,6 +501,8 @@ export class OverrideSettings {
     c.dnsIpv6 = this.dnsIpv6;
     c.dnsUseHosts = this.dnsUseHosts;
     c.dnsEnhancedMode = this.dnsEnhancedMode;
+    c.oneClickDns = this.oneClickDns;
+    c.dnsProxyNameserver = this.dnsProxyNameserver;
     c.appendSystemDns = this.appendSystemDns;
     c.dnsNameserver = this.dnsNameserver;
     c.dnsFallback = this.dnsFallback;
@@ -510,7 +518,8 @@ export class OverrideSettings {
 }
 
 export class MetaFeatureSettings {
-  unifiedDelay: string = 'default'; // 'default' | 'true' | 'false'
+  delayDefaultsV3: boolean = true;
+  unifiedDelay: string = 'true'; // 'default' | 'true' | 'false'
   geodataMode: string = 'default';
   tcpConcurrent: string = 'default';
   findProcessMode: string = 'default'; // 'default' | 'off' | 'strict' | 'always'
@@ -1001,7 +1010,7 @@ export const ZH_STRINGS: AppLocaleStrings = {
   coreVersionLabel: 'mihomo 内核版本',
   clientVersionLabel: '客户端版本',
   disclaimerTitle: '开源与免责声明',
-  disclaimerBody: 'Clash Via 基于 MetaCubeX/mihomo (v1.19.35, GPL-3.0) 与 sing-tun / gVisor (Apache-2.0) 构建，内置 ClashMetaForAndroid (v2.11.38) 同源 GeoDB，采用 HarmonyOS NEXT 原生 VpnExtensionAbility 与 ArkUI 界面实现，仅用于网络技术学习与合法合规使用。',
+  disclaimerBody: 'Clash Via 基于 MetaCubeX/mihomo (v1.19.36, GPL-3.0) 与 sing-tun / gVisor (Apache-2.0) 构建，内置 ClashMetaForAndroid (v2.11.38) 同源 GeoDB，采用 HarmonyOS NEXT 原生 VpnExtensionAbility 与 ArkUI 界面实现，仅用于网络技术学习与合法合规使用。',
   copiedToast: '已复制到剪贴板',
   justNow: '刚刚',
   minutesAgo: '分钟前',
@@ -1264,7 +1273,7 @@ export const EN_STRINGS: AppLocaleStrings = {
   coreVersionLabel: 'mihomo Core',
   clientVersionLabel: 'Client Version',
   disclaimerTitle: 'Open Source & Disclaimer',
-  disclaimerBody: 'Clash Via is built on MetaCubeX/mihomo (v1.19.35, GPL-3.0) and sing-tun / gVisor (Apache-2.0), bundling GeoDB aligned with ClashMetaForAndroid (v2.11.38). Native HarmonyOS NEXT VpnExtensionAbility & ArkUI client for research and legitimate use only.',
+  disclaimerBody: 'Clash Via is built on MetaCubeX/mihomo (v1.19.36, GPL-3.0) and sing-tun / gVisor (Apache-2.0), bundling GeoDB aligned with ClashMetaForAndroid (v2.11.38). Native HarmonyOS NEXT VpnExtensionAbility & ArkUI client for research and legitimate use only.',
   copiedToast: 'Copied to clipboard',
   justNow: 'just now',
   minutesAgo: 'm ago',

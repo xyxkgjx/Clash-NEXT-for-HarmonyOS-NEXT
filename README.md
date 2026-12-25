@@ -110,7 +110,7 @@
    ```bash
    git clone https://github.com/xyxkgjx/Clash-NEXT-for-HarmonyOS-NEXT.git
    cd Clash-NEXT-for-HarmonyOS-NEXT
-   git clone --depth=1 --branch v1.19.35 https://github.com/MetaCubeX/mihomo.git core/mihomo
+   git clone --depth=1 --branch v1.19.36 https://github.com/MetaCubeX/mihomo.git core/mihomo
    ```
    首次从源码构建时，在 PowerShell 设置 `DEVECO_SDK_HOME` 后运行 `.\core\scripts\build-core-ohos.ps1 -Arch all`，生成双架构静态库。
 2. 使用 DevEco Studio 打开根目录，在 `File → Project Structure → Signing Configs` 登录华为账号并勾选 `Automatically generate signature`，点击右上角 **Run (`entry`)** 自动签名并部署到设备。

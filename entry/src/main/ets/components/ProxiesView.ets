@@ -29,6 +29,7 @@ export struct ProxiesView {
   @Prop listLayout: boolean = false;
   onChangeLayout: (list: boolean) => void = () => {};
   @Consume sharedMenu: MenuAnchor;
+  @Prop previewHint: string = '';
   @Prop isRunning: boolean = false;
   @Prop mode: TunnelMode = 'rule';
   @Prop groups: ProxyGroup[] = [];
@@ -255,7 +256,8 @@ export struct ProxiesView {
   }
 
   private getDelayColor(delay: number): string {
-    if (delay <= 0) {
+    if (delay < 0) { return this.palette.danger; }
+    if (delay === 0) {
       return this.palette.textMuted;
     }
     if (delay < 150) {
@@ -268,7 +270,8 @@ export struct ProxiesView {
   }
 
   private getDelayBg(delay: number): string {
-    if (delay <= 0) {
+    if (delay < 0) { return this.palette.bgDangerSoft; }
+    if (delay === 0) {
       return this.palette.bgChip;
     }
     if (delay < 150) {
@@ -301,7 +304,7 @@ export struct ProxiesView {
     if (grp === null) {
       return false;
     }
-    return grp.type === 'Selector' || grp.type === 'Fallback';
+    return grp.type === 'Selector' || grp.type === 'Fallback' || grp.type === 'URLTest';
   }
 
   @Builder
@@ -331,7 +334,7 @@ export struct ProxiesView {
           }).width('100%').constraintSize({ maxWidth: 280 })
         }.layoutWeight(1)
 
-        if (this.subTab === 'nodes' && this.isRunning && this.groups.length > 0) {
+        if (this.subTab === 'nodes' && this.groups.length > 0) {
           SymbolGlyph(this.listLayout ? $r('sys.symbol.square_grid_2x2') : $r('sys.symbol.list_bullet'))
             .fontSize(18).fontColor([this.palette.textPrimary]).padding(9).borderRadius(18)
             .attributeModifier(new GlassSurface(this.palette, 'control'))
@@ -437,7 +440,7 @@ export struct ProxiesView {
       }
       .width('100%')
 
-      if (this.subTab === 'nodes' && this.isRunning && this.groups.length > 0) {
+      if (this.subTab === 'nodes' && this.groups.length > 0) {
         SearchField({
           palette: this.palette, hint: this.strings.searchProxyPlaceholder, value: this.searchQuery,
           textSize: this.sz(14), fieldHeight: this.isCompactHeight() ? 34 : 42,
@@ -583,11 +586,11 @@ export struct ProxiesView {
 
   @Builder
   buildNodesContent() {
-    if (!this.isRunning) {
+    if (!this.isRunning && this.groups.length === 0) {
       Scroll() {
         Column({ space: 12 }) {
           SymbolGlyph($r('sys.symbol.wifi_router')).fontSize(this.sz(44)).fontColor([this.palette.accent])
-          Text(this.strings.startVpnToManageProxies)
+          Text(this.previewHint)
             .fontSize(this.sz(14.5))
             .fontColor(this.palette.textMuted)
             .textAlign(TextAlign.Center)
@@ -724,7 +727,7 @@ export struct ProxiesView {
             LoadingProgress().width(14).height(14).color(this.palette.accent)
               .accessibilityText(this.strings.testingDelay)
           } else {
-            Text(node.delay > 0 ? `${node.delay} ms` : '--')
+            Text(node.delay > 0 ? `${node.delay} ms` : (node.delay < 0 ? 'Timeout' : '--'))
               .fontSize(this.sz(11))
               .fontWeight(600)
               .fontColor(this.getDelayColor(node.delay))

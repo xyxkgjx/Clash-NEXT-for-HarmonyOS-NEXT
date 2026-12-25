@@ -193,6 +193,7 @@ export class ProfileService {
       download: fetched.meta.download,
       total: fetched.meta.total,
       expire: fetched.meta.expire,
+      presetDns: false,
       active: existingProfiles.length === 0
     };
     return { ok: true, error: '', profile: item };
@@ -230,6 +231,8 @@ export class ProfileService {
       download: fetched.meta.total > 0 ? fetched.meta.download : item.download,
       total: fetched.meta.total > 0 ? fetched.meta.total : item.total,
       expire: fetched.meta.expire > 0 ? fetched.meta.expire : item.expire,
+      choicesJson: item.choicesJson,
+      presetDns: item.presetDns,
       active: item.active
     };
     return { ok: true, error: '', profile: updated };
@@ -310,6 +313,7 @@ export class ProfileService {
         download: 0,
         total: 0,
         expire: 0,
+        presetDns: false,
         active: existingProfiles.length === 0
       };
       return { ok: true, error: '', profile: item };
@@ -342,6 +346,7 @@ export class ProfileService {
       download: 0,
       total: 0,
       expire: 0,
+      presetDns: false,
       active: existingProfiles.length === 0
     };
     return { ok: true, error: '', profile: item };
@@ -364,6 +369,8 @@ export class ProfileService {
       download: src.download,
       total: src.total,
       expire: src.expire,
+      choicesJson: src.choicesJson,
+      presetDns: src.presetDns,
       active: false
     };
   }

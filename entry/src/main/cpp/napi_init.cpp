@@ -178,28 +178,29 @@ napi_value NapiValidateConfig(napi_env env, napi_callback_info info) {
     return obj;
 }
 
-struct BackupWork {
+struct StringWork {
+    bool preview = false;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
     std::string pass, input, output;
     bool encrypt = false;
 };
 
-void BackupExecute(napi_env, void *raw) {
-    auto *job = static_cast<BackupWork *>(raw);
-    char *out = ClashBackupCrypt(job->pass.data(), job->input.data(), job->encrypt);
+void StringExecute(napi_env, void *raw) {
+    auto *job = static_cast<StringWork *>(raw);
+    char *out = job->preview ? ClashPreview(job->input.data()) : ClashBackupCrypt(job->pass.data(), job->input.data(), job->encrypt);
     if (out) {
         job->output.assign(out);
         ClashFreeString(out);
     }
 }
 
-void BackupComplete(napi_env env, napi_status status, void *raw) {
-    auto *job = static_cast<BackupWork *>(raw);
+void StringComplete(napi_env env, napi_status status, void *raw) {
+    auto *job = static_cast<StringWork *>(raw);
     if (status == napi_ok && !job->output.empty()) {
         napi_resolve_deferred(env, job->deferred, MakeString(env, job->output.c_str()));
     } else {
-        napi_reject_deferred(env, job->deferred, MakeString(env, "Backup failed"));
+        napi_reject_deferred(env, job->deferred, MakeString(env, job->preview ? "Profile preview failed" : "Backup failed"));
     }
     if (job->work) napi_delete_async_work(env, job->work);
     delete job;
@@ -208,7 +209,7 @@ void BackupComplete(napi_env env, napi_status status, void *raw) {
 napi_value BackupAsync(napi_env env, napi_callback_info info) {
     napi_value promise, args[3];
     size_t count = 3;
-    auto *job = new BackupWork();
+    auto *job = new StringWork();
     if (napi_create_promise(env, &job->deferred, &promise) != napi_ok) {
         delete job;
         napi_throw_error(env, nullptr, "Cannot create promise");
@@ -218,11 +219,35 @@ napi_value BackupAsync(napi_env env, napi_callback_info info) {
         !GetArgString(env, args[0], job->pass) || !GetArgString(env, args[1], job->input) ||
         job->pass.find('\0') != std::string::npos ||
         napi_get_value_bool(env, args[2], &job->encrypt) != napi_ok ||
-        napi_create_async_work(env, nullptr, MakeString(env, "Backup"), BackupExecute, BackupComplete,
+        napi_create_async_work(env, nullptr, MakeString(env, "Backup"), StringExecute, StringComplete,
                                job, &job->work) != napi_ok || napi_queue_async_work(env, job->work) != napi_ok) {
-        BackupComplete(env, napi_generic_failure, job);
+        StringComplete(env, napi_generic_failure, job);
     }
     return promise;
+}
+
+napi_value PreviewAsync(napi_env env, napi_callback_info info) {
+    napi_value promise, arg;
+    size_t count = 1;
+    auto *job = new StringWork();
+    job->preview = true;
+    if (napi_create_promise(env, &job->deferred, &promise) != napi_ok) {
+        delete job;
+        napi_throw_error(env, nullptr, "Cannot create promise");
+        return nullptr;
+    }
+    if (napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr) != napi_ok || count != 1 ||
+        !GetArgString(env, arg, job->input) ||
+        napi_create_async_work(env, nullptr, MakeString(env, "ProxyPreview"), StringExecute, StringComplete,
+                               job, &job->work) != napi_ok || napi_queue_async_work(env, job->work) != napi_ok) {
+        StringComplete(env, napi_generic_failure, job);
+    }
+    return promise;
+}
+
+napi_value CancelPreview(napi_env env, napi_callback_info) {
+    ClashCancelPreview();
+    return MakeInt32(env, 0);
 }
 
 struct ValidateAsyncWorkData {
@@ -471,6 +496,8 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"stopCore", nullptr, NapiStopCore, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"reloadConfig", nullptr, NapiReloadConfig, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"validateConfig", nullptr, NapiValidateConfig, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"previewAsync", nullptr, PreviewAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"cancelPreview", nullptr, CancelPreview, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"backupAsync", nullptr, BackupAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"validateConfigAsync", nullptr, NapiValidateConfigAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"queryTraffic", nullptr, NapiQueryTraffic, nullptr, nullptr, nullptr, napi_default, nullptr},
