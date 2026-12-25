@@ -1839,7 +1839,10 @@ struct Index {
       if (!res.success) {
         if (!silent) {
           const code = res.errorMessage.match(/HTTP [0-9]{3}/);
-          const msg = code ? this.strings.updateCheckFailed + ' (' + code[0] + ')' : this.strings.updateCheckFailed;
+          const restricted = code && (code[0] === 'HTTP 403' || code[0] === 'HTTP 429');
+          const msg = restricted ? (this.strings.updateCheckFailed.startsWith('检查') ?
+            'GitHub 拒绝请求或已限流，请稍后重试 (' + code[0] + ')' : 'GitHub API · ' + code[0]) :
+            code ? this.strings.updateCheckFailed + ' (' + code[0] + ')' : this.strings.updateCheckFailed;
           showToast(this.getUIContext(), msg);
         }
         return;

@@ -344,6 +344,23 @@ function makeFailure(current: string, errorMessage: string): UpdateCheckResult {
 }
 
 export class UpdateService {
+  private apiRetryAt: number = 0;
+  private apiFailure: string = '';
+
+  private bestRelease(items: string[], beta: boolean): string {
+    let best = '';
+    let version = '';
+    for (const item of items) {
+      const link = item.match(/href="[^"]*\/releases\/tag\/v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)"/);
+      if (!link || (!beta && link[1].includes('-'))) { continue; }
+      if (!version || compareSemver(link[1], version) > 0) {
+        best = item;
+        version = link[1];
+      }
+    }
+    return best;
+  }
+
   private preferredRepository: string = '';
 
   private repositoryCandidates(): string[] {
@@ -389,6 +406,7 @@ export class UpdateService {
 
   private async fetchGitHubApi(usingProxy: boolean | http.HttpProxy, label: string, beta: boolean):
     Promise<UpdateCheckResult> {
+    if (Date.now() < this.apiRetryAt) { return makeFailure(APP_VERSION_NAME, this.apiFailure); }
     const current = APP_VERSION_NAME;
     let lastError = 'Update check failed';
     const repositories = this.repositoryCandidates();
@@ -414,6 +432,11 @@ export class UpdateService {
           lastError = `HTTP ${resp.responseCode}`;
           hilog.warn(DOMAIN, TAG, '[%{public}s] API HTTP %{public}d repository=%{public}s',
             label, resp.responseCode, repository);
+          if (resp.responseCode === 403 || resp.responseCode === 429) {
+            this.apiRetryAt = Date.now() + 60000;
+            this.apiFailure = lastError;
+            return makeFailure(current, lastError);
+          }
           continue;
         }
 
@@ -467,7 +490,7 @@ export class UpdateService {
     return this.failure(current, lastError);
   }
 
-  private async fetchGitHubAtomFeed(usingProxy: boolean | http.HttpProxy, label: string): Promise<UpdateCheckResult> {
+  private async fetchGitHubAtomFeed(usingProxy: boolean | http.HttpProxy, label: string, beta: boolean = false): Promise<UpdateCheckResult> {
     const current = APP_VERSION_NAME;
     let lastError = 'Update check failed';
     const repositories = this.repositoryCandidates();
@@ -494,12 +517,12 @@ export class UpdateService {
         }
 
         const xmlText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
-        const entryMatch = xmlText.match(/<entry[^>]*>([\s\S]*?)<\/entry>/);
-        if (!entryMatch || entryMatch.length < 2) {
-          lastError = 'Empty Atom feed';
+        const entries = xmlText.match(/<entry[^>]*>[\s\S]*?<\/entry>/g);
+        const entry = entries ? this.bestRelease(entries, beta) : '';
+        if (!entry) {
+          lastError = 'No matching Atom release';
           continue;
         }
-        const entry = entryMatch[1];
         let releaseUrl = buildGitHubReleasesPage(repository);
         let latestVersion = '';
         const linkMatch = entry.match(/<link[^>]+href="([^"]+)"/);
@@ -535,7 +558,7 @@ export class UpdateService {
         let notes = '';
         const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/);
         if (contentMatch && contentMatch.length > 1) { notes = htmlToMarkdownReleaseNotes(contentMatch[1]); }
-        if (latestVersion.includes('-')) {
+        if (!beta && latestVersion.includes('-')) {
           lastError = 'Preview release';
           continue;
         }
@@ -556,7 +579,7 @@ export class UpdateService {
     return this.failure(current, lastError);
   }
 
-  private async fetchGitHubWebLatest(usingProxy: boolean | http.HttpProxy, label: string): Promise<UpdateCheckResult> {
+  private async fetchGitHubWebLatest(usingProxy: boolean | http.HttpProxy, label: string, beta: boolean = false): Promise<UpdateCheckResult> {
     const current = APP_VERSION_NAME;
     let lastError = 'Update check failed';
     const repositories = this.repositoryCandidates();
@@ -564,7 +587,7 @@ export class UpdateService {
       const repository = repositories[candidateIndex];
       const req = http.createHttp();
       try {
-        const resp = await req.request(buildGitHubWebLatestRelease(repository), {
+        const resp = await req.request(beta ? buildGitHubReleasesPage(repository) : buildGitHubWebLatestRelease(repository), {
           method: http.RequestMethod.GET,
           connectTimeout: 8000,
           readTimeout: 10000,
@@ -606,6 +629,18 @@ export class UpdateService {
         const rawText = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
         let latestVersion = '';
         let releaseUrl = buildGitHubReleasesPage(repository);
+        if (beta) {
+          const links = rawText.match(/href="\/[^"]+?\/releases\/tag\/[^"]+"/g);
+          const prefix = 'href="/' + repository.toLowerCase() + '/releases/tag/';
+          const best = links ? this.bestRelease(links.filter((l: string) => l.toLowerCase().startsWith(prefix)), true) : '';
+          if (!best) { lastError = 'No matching release'; continue; }
+          releaseUrl = GITHUB_WEB_BASE_URL + best.slice(6, -1);
+          latestVersion = normalizeVersionTag(extractTagFromUrl(releaseUrl));
+          return {
+            success: true, hasUpdate: compareSemver(latestVersion, current) > 0, currentVersion: current,
+            latestVersion, releaseUrl, releaseNotes: '', publishedAt: '', errorMessage: ''
+          };
+        }
         let identityOk = true;
         try {
           const parsed = JSON.parse(rawText) as GitHubWebLatestPayload;
@@ -665,28 +700,29 @@ export class UpdateService {
       const httpProxy = buildHttpProxy(localProxy);
       const proxyApi = await this.fetchGitHubApi(httpProxy, 'proxy-api', beta);
       if (proxyApi.success) { return proxyApi; }
-      if (beta) { return this.fetchGitHubApi(false, 'direct-api', true); }
-      const proxyAtom = await this.fetchGitHubAtomFeed(httpProxy, 'proxy-atom');
+      const proxyAtom = await this.fetchGitHubAtomFeed(httpProxy, 'proxy-atom', beta);
       if (proxyAtom.success) { return proxyAtom; }
-      const proxyWeb = await this.fetchGitHubWebLatest(httpProxy, 'proxy-web');
+      const proxyWeb = await this.fetchGitHubWebLatest(httpProxy, 'proxy-web', beta);
       if (proxyWeb.success) { return proxyWeb; }
       const directApi = await this.fetchGitHubApi(false, 'direct-api', beta);
       if (directApi.success) { return directApi; }
-      const directAtom = await this.fetchGitHubAtomFeed(false, 'direct-atom');
+      const directAtom = await this.fetchGitHubAtomFeed(false, 'direct-atom', beta);
       if (directAtom.success) { return directAtom; }
-      const directWeb = await this.fetchGitHubWebLatest(false, 'direct-web');
+      const directWeb = await this.fetchGitHubWebLatest(false, 'direct-web', beta);
       if (directWeb.success) { return directWeb; }
+      if (Date.now() < this.apiRetryAt) { return proxyApi; }
       if (proxyAtom.errorMessage.length > 0) { return proxyAtom; }
       return proxyApi.errorMessage.length > 0 ? proxyApi : proxyWeb;
     }
 
     hilog.info(DOMAIN, TAG, 'Checking updates directly (VPN off / no local proxy)');
     const sysApi = await this.fetchGitHubApi(true, 'sys-api', beta);
-    if (sysApi.success || beta) { return sysApi; }
-    const sysAtom = await this.fetchGitHubAtomFeed(true, 'sys-atom');
+    if (sysApi.success) { return sysApi; }
+    const sysAtom = await this.fetchGitHubAtomFeed(true, 'sys-atom', beta);
     if (sysAtom.success) { return sysAtom; }
-    const sysWeb = await this.fetchGitHubWebLatest(true, 'sys-web');
+    const sysWeb = await this.fetchGitHubWebLatest(true, 'sys-web', beta);
     if (sysWeb.success) { return sysWeb; }
+    if (Date.now() < this.apiRetryAt) { return sysApi; }
     if (sysAtom.errorMessage.length > 0) { return sysAtom; }
     return sysApi.errorMessage.length > 0 ? sysApi : sysWeb;
   }
